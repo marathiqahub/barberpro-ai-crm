@@ -105,6 +105,12 @@ function createOperatorRouter(pool) {
          ON CONFLICT (shop_id, user_id) DO UPDATE SET display_name = EXCLUDED.display_name, is_active = TRUE`,
         [shopResult.rows[0].id, barber.id, barber.name]
       );
+      await client.query(`INSERT INTO shop_admin_members(shop_id,user_id,role)
+        VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role,is_active=TRUE`,
+        [shopResult.rows[0].id,created.find(user=>user.role==='ADMIN').id]);
+      await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
+        VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
+        [shopResult.rows[0].id,created.find(user=>user.role==='ADMIN').id]);
 
       const activations = [];
       for (const user of created) {
@@ -229,6 +235,12 @@ function createOperatorRouter(pool) {
            RETURNING id, shop_id, user_id, display_name, is_active`,
           [shop.id, barberUser.id, barberUser.name]
         );
+        await client.query(`INSERT INTO shop_admin_members(shop_id,user_id,role)
+          VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role,is_active=TRUE`,
+          [shop.id,adminUser.id]);
+        await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
+          VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
+          [shop.id,adminUser.id]);
         createdShops.push({ shop, barber: barberUser, membership: membership.rows[0] });
       }
 
@@ -258,6 +270,34 @@ function createOperatorRouter(pool) {
     } finally {
       if (client) client.release();
     }
+  });
+
+  // Securely attach an existing ADMIN account to an explicitly selected shop.
+  // Used once during rollout for pre-existing accounts that predate shop-admin memberships.
+  router.post('/admin-memberships', requireOperator, async (req,res,next) => {
+    const shopId=Number(req.body?.shopId);
+    const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
+    const role=req.body?.role||'SHOP_OWNER';
+    if(!Number.isSafeInteger(shopId)||shopId<1||!email||email.length>254||
+      !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!['SHOP_OWNER','SHOP_ADMIN'].includes(role)){
+      return res.status(400).json({error:'Provide a valid shopId, ADMIN email and SHOP_OWNER or SHOP_ADMIN role.'});
+    }
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const user=await client.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE FOR UPDATE",[email]);
+      const shop=await client.query('SELECT id FROM shops WHERE id=$1 AND is_active=TRUE FOR UPDATE',[shopId]);
+      if(!user.rowCount||!shop.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Active ADMIN account or shop not found.'});}
+      await client.query(`INSERT INTO shop_admin_members(shop_id,user_id,role)
+        VALUES($1,$2,$3) ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role,is_active=TRUE`,
+        [shopId,user.rows[0].id,role]);
+      await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
+        VALUES($1,$2,$3) ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
+        [shopId,user.rows[0].id,role==='SHOP_OWNER'?'SHOP_OWNER':'BILLING_ADMIN']);
+      await client.query('COMMIT');
+      return res.status(200).json({assigned:true,shopId,userId:user.rows[0].id,role});
+    }catch(error){await client.query('ROLLBACK').catch(()=>{});return next(error);}
+    finally{client.release();}
   });
 
   router.post('/activate', activationLimiter, async (req, res, next) => {

@@ -39,14 +39,11 @@ function createAdvancedRouter(pool,tokenService){
  const safeEqual=(a,b)=>{const x=Buffer.from(String(a||''),'hex'),y=Buffer.from(String(b||''),'hex');return x.length===y.length&&x.length>0&&crypto.timingSafeEqual(x,y);};
  async function shopAccess(user,shopId){if(user.role==='ADMIN')return true;const q=await pool.query('SELECT 1 FROM shop_staff WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return q.rowCount>0;}
  async function featureEnabled(shopId,feature){
-  const sub=await pool.query(`SELECT p.feature_entitlements,ss.status,ss.trial_ends_at
+  const sub=await pool.query(`SELECT p.feature_entitlements,ss.status,ss.current_end,ss.trial_ends_at
    FROM shop_subscriptions ss JOIN barberpro_subscription_plans p ON p.id=ss.plan_id
-   WHERE ss.shop_id=$1 AND (
-     ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()) OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW())
-   ) ORDER BY ss.created_at DESC LIMIT 1`,[shopId]);
-  if(sub.rowCount)return sub.rows[0].feature_entitlements?.[feature]===true;
-  const any=await pool.query('SELECT 1 FROM shop_subscriptions WHERE shop_id=$1 LIMIT 1',[shopId]);
-  return !any.rowCount; // Preserve legacy access only for shops that predate subscriptions.
+   WHERE ss.shop_id=$1
+   ORDER BY ss.created_at DESC LIMIT 1`,[shopId]);
+  return hasFeatureEntitlement(sub.rows[0],feature);
  }
  async function barberStaff(user,staffId){const q=await pool.query('SELECT id,shop_id,display_name FROM shop_staff WHERE id=$1 AND user_id=$2 AND is_active=TRUE',[staffId,user.id]);return q.rows[0]||null;}
  async function razorpay(path,method,body){const key=process.env.RAZORPAY_KEY_ID,secret=process.env.RAZORPAY_KEY_SECRET;if(!key||!secret)throw Object.assign(new Error('Razorpay credentials are not configured.'),{status:503});const response=await fetch('https://api.razorpay.com/v1'+path,{method,headers:{Authorization:'Basic '+Buffer.from(key+':'+secret).toString('base64'),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const data=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(new Error(data.error?.description||'Razorpay request failed.'),{status:502});return data;}

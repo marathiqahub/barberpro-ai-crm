@@ -4,6 +4,7 @@ const { scheduleAppointmentReminders } = require('../messaging/reminders');
 const { offerWaitlistEntry } = require('./retentionRoutes');
 const { hasExplicitTimezone } = require('../utils/validation');
 const { calculateDepositPaise } = require('../booking/deposit');
+const { getBarberLimit } = require('../subscriptions/limits');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[1-9]\d*$/;
@@ -124,16 +125,44 @@ function createBookingRouter(pool, tokenService) {
     if (!shopId || !userId || typeof displayName !== 'string' || !displayName.trim() || displayName.trim().length > 120) {
       return res.status(400).json({ error: 'Valid shopId, userId and displayName are required.' });
     }
-    const result = await pool.query(
-      `INSERT INTO shop_staff (shop_id, user_id, display_name)
-       SELECT sh.id, u.id, $3 FROM shops sh CROSS JOIN users u
-       WHERE sh.id = $1 AND sh.is_active = TRUE
-         AND u.id = $2 AND u.role = 'BARBER' AND u.is_active = TRUE
-       RETURNING id, shop_id, user_id, display_name, is_active`,
-      [shopId, userId, displayName.trim()]
-    );
-    if (!result.rowCount) return res.status(404).json({ error: 'Active BARBER user or shop not found.' });
-    res.status(201).json({ staff: result.rows[0] });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const shop = await client.query('SELECT id FROM shops WHERE id=$1 AND is_active=TRUE FOR UPDATE',[shopId]);
+      if (!shop.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Active shop not found.' });
+      }
+      const limit = await getBarberLimit(client,shopId);
+      if (limit === null) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'The active subscription has no configured barber limit. Ask the platform operator to configure the plan before adding staff.' });
+      }
+      const count = await client.query('SELECT COUNT(*)::int AS total FROM shop_staff WHERE shop_id=$1 AND is_active=TRUE',[shopId]);
+      if (Number(count.rows[0].total) >= limit) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'This shop has reached its barber limit.', barberLimit: limit, activeBarbers: Number(count.rows[0].total) });
+      }
+      const result = await client.query(
+        `INSERT INTO shop_staff (shop_id, user_id, display_name)
+         SELECT sh.id, u.id, $3 FROM shops sh CROSS JOIN users u
+         WHERE sh.id = $1 AND sh.is_active = TRUE
+           AND u.id = $2 AND u.role = 'BARBER' AND u.is_active = TRUE
+         RETURNING id, shop_id, user_id, display_name, is_active`,
+        [shopId, userId, displayName.trim()]
+      );
+      if (!result.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Active BARBER user not found.' });
+      }
+      await client.query('COMMIT');
+      return res.status(201).json({ staff: result.rows[0], barberLimit: limit });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }));
 
   router.post('/shops/:shopId/services', ...admin, asyncRoute(async (req, res) => {
