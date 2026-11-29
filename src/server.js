@@ -105,7 +105,8 @@ app.use('/api', (req,res,next) => {
     '/admin/reports','/admin/services','/admin/shift-requests'
   ]);
   const anyShopAdminMatch=anyShopAdminRoutes.has(path) ||
-    /^\/admin\/(?:services|shift-requests)\/[1-9]\d+/.test(path);
+    /^\/admin\/(?:services|shift-requests)\/[1-9]\d+/.test(path) ||
+    /^\/payments\/(?:reconciliation|[1-9]\d+\/refunds)$/.test(path);
   if(anyShopAdminMatch){
     return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
   }
