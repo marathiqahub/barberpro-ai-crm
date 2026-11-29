@@ -74,7 +74,7 @@ app.use('/api', (req,res,next) => {
   const path=req.path;
   let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match && path==='/admin/ai/insights') {
-    const shopId=Number(req.query.shopId);
+    const shopId=Number(req.body?.shopId ?? req.query.shopId);
     if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required for shop-scoped AI insights.'});
     match=[null,String(shopId)];
   }
