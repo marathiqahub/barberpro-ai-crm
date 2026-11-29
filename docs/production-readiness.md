@@ -9,7 +9,7 @@
 - The database reports high availability disabled and an IP allow-list of `0.0.0.0/0`. Restrict database ingress to the required Render services/operators where the network setup permits.
 - The live Render service inventory currently contains the web service only. The repository Blueprint declares a reminder cron service, but a live cron service was not present in the inventory at the time of this check. Therefore automated reminders, waitlist expiry/refill, and photo cleanup must be treated as **not operationally verified**.
 - The CI workflow provisions PostgreSQL 17 and sets `TEST_DATABASE_URL`; `npm test` includes a real PostgreSQL-backed customer-preferences integration test. The test creates and drops an isolated schema. It does not connect to production.
-- Database migrations through `034_totp_replay_protection.sql` are recorded as applied in the current database.
+- The production migration ledger was checked read-only on 29 November 2026. It records migrations through `035_whatsapp_ai_receptionist.sql`, including all three distinct `035_*.sql` files and both `033_*.sql` files. `036_booking_deposit_refund_safety.sql` and `037_launch_entitlements_shop_admin.sql` were not yet applied at the time of the check.
 - No backup configuration or completed restore drill was established from the available Render service/database metadata. A successful health check or migration history is not proof of a recoverable backup.
 
 ## Required infrastructure before a paid-customer launch
