@@ -1,4 +1,5 @@
 (()=>{'use strict';
+try{localStorage.removeItem('bp_access');localStorage.removeItem('bp_refresh');}catch{}
 const $=s=>document.querySelector(s), app=$('#app');let user=null,authMode='login';
 const csrf=()=>decodeURIComponent((document.cookie.split('; ').find(x=>x.startsWith('bp_csrf='))||'').split('=').slice(1).join('=')||'');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
