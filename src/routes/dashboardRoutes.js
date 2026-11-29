@@ -50,17 +50,17 @@ function createDashboardRouter(pool, tokenService) {
     if (!from) return;
     const result = await pool.query(
       `SELECT
-         (SELECT COUNT(*)::int FROM shops WHERE is_active = TRUE) AS active_shops,
-         (SELECT COUNT(*)::int FROM shop_staff WHERE is_active = TRUE) AS active_barbers,
-         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date) AS appointments,
-         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'COMPLETED') AS completed,
-         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'CANCELLED') AS cancelled,
-         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'NO_SHOW') AS no_shows,
+         (SELECT COUNT(*)::int FROM shops WHERE is_active = TRUE AND id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE)) AS active_shops,
+         (SELECT COUNT(*)::int FROM shop_staff WHERE is_active = TRUE AND shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE)) AS active_barbers,
+         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE a.shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE) AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date) AS appointments,
+         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE a.shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE) AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'COMPLETED') AS completed,
+         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE a.shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE) AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'CANCELLED') AS cancelled,
+         (SELECT COUNT(*)::int FROM appointments a JOIN shops sh ON sh.id=a.shop_id WHERE a.shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE) AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date AND a.status = 'NO_SHOW') AS no_shows,
          (SELECT COALESCE(SUM(p.amount_paise - COALESCE(refunds.refunded_paise,0)), 0)::bigint
             FROM payments p JOIN appointments a ON a.id=p.appointment_id
             LEFT JOIN (SELECT payment_id,SUM(amount_paise) AS refunded_paise FROM payment_refunds WHERE status='PROCESSED' GROUP BY payment_id) refunds ON refunds.payment_id=p.id
-           WHERE (a.starts_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=a.shop_id))::date BETWEEN $1::date AND $2::date AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')) AS captured_revenue_paise`,
-      [from, to]
+           WHERE a.shop_id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE) AND (a.starts_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=a.shop_id))::date BETWEEN $1::date AND $2::date AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')) AS captured_revenue_paise`,
+      [from, to, req.user.id]
     );
     const shops = await pool.query(
       `SELECT sh.id, sh.name, sh.slug, sh.is_active,
@@ -69,8 +69,9 @@ function createDashboardRouter(pool, tokenService) {
        FROM shops sh LEFT JOIN shop_staff st ON st.shop_id = sh.id AND st.is_active = TRUE
        LEFT JOIN appointments a ON a.shop_id = sh.id
          AND a.starts_at >= $1::date AND a.starts_at < ($2::date + 1)
+       WHERE sh.id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE)
        GROUP BY sh.id ORDER BY sh.name`,
-      [from, to]
+      [from, to, req.user.id]
     );
     res.json({ period: { from, to }, metrics: result.rows[0], shops: shops.rows });
   }));
@@ -82,6 +83,7 @@ function createDashboardRouter(pool, tokenService) {
               COUNT(DISTINCT sv.id)::int AS service_count
        FROM shops sh LEFT JOIN shop_staff st ON st.shop_id = sh.id
        LEFT JOIN services sv ON sv.shop_id = sh.id
+       WHERE sh.id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$1 AND is_active=TRUE)
        GROUP BY sh.id ORDER BY sh.name`
     );
     res.json({ shops: result.rows });
@@ -89,9 +91,11 @@ function createDashboardRouter(pool, tokenService) {
 
   router.get('/admin/barbers', ...admin, asyncRoute(async (req, res) => {
     const result = await pool.query(
-      `SELECT id,name,email FROM users
-       WHERE role='BARBER' AND is_active=TRUE
-       ORDER BY name,email`
+      `SELECT DISTINCT u.id,u.name,u.email FROM users u
+       JOIN shop_staff st ON st.user_id=u.id AND st.is_active=TRUE
+       JOIN shop_admin_members m ON m.shop_id=st.shop_id AND m.user_id=$1 AND m.is_active=TRUE
+       WHERE u.role='BARBER' AND u.is_active=TRUE
+       ORDER BY u.name,u.email`,[req.user.id]
     );
     res.json({ barbers: result.rows });
   }));
@@ -223,6 +227,7 @@ function createDashboardRouter(pool, tokenService) {
            AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $3::date AND $2::date
          LEFT JOIN payments p ON p.appointment_id=a.id
          LEFT JOIN refund_totals rt ON rt.payment_id=p.id
+         WHERE EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=st.shop_id AND m.user_id=$5 AND m.is_active=TRUE)
          GROUP BY sh.id,sh.name,st.id,st.display_name
        )
        SELECT *,
@@ -235,7 +240,7 @@ function createDashboardRouter(pool, tokenService) {
            THEN ROUND(previous_completed::numeric/(previous_appointments-previous_cancelled-previous_no_shows)*100,1) ELSE 0 END AS previous_completion_rate
        FROM staff_periods
        ORDER BY shop_name,captured_revenue_paise DESC,display_name`,
-      [period.from, period.to, previousFrom, previousTo]
+      [period.from, period.to, previousFrom, previousTo, req.user.id]
     );
     const staff = result.rows.map(row => {
       const pct = (current, previous) => Number(previous) === 0
@@ -269,8 +274,9 @@ function createDashboardRouter(pool, tokenService) {
          AND (a.starts_at AT TIME ZONE sh.timezone)::date BETWEEN $1::date AND $2::date
        LEFT JOIN payments p ON p.appointment_id = a.id
        LEFT JOIN (SELECT payment_id,SUM(amount_paise) AS refunded_paise FROM payment_refunds WHERE status='PROCESSED' GROUP BY payment_id) refunds ON refunds.payment_id=p.id
+       WHERE sh.id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$3 AND is_active=TRUE)
        GROUP BY sh.id, sh.name ORDER BY sh.name`,
-      [period.from, period.to]
+      [period.from, period.to, req.user.id]
     );
     res.json({ period, report: result.rows });
   }));
@@ -278,7 +284,9 @@ function createDashboardRouter(pool, tokenService) {
   router.get('/admin/services', ...admin, asyncRoute(async (req, res) => {
     const result = await pool.query(
       `SELECT s.id,s.shop_id,sh.name AS shop_name,s.name,s.description,s.duration_minutes,s.price,s.is_active
-       FROM services s JOIN shops sh ON sh.id = s.shop_id ORDER BY sh.name,s.name`
+       FROM services s JOIN shops sh ON sh.id = s.shop_id
+       WHERE EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=s.shop_id AND m.user_id=$1 AND m.is_active=TRUE)
+       ORDER BY sh.name,s.name`,[req.user.id]
     );
     res.json({ services: result.rows });
   }));
@@ -299,8 +307,9 @@ function createDashboardRouter(pool, tokenService) {
        description=CASE WHEN $3::boolean THEN $4 ELSE description END,
        duration_minutes=COALESCE($5,duration_minutes),price=COALESCE($6,price),
        is_active=COALESCE($7,is_active),updated_at=NOW()
-       WHERE id=$1 RETURNING id,shop_id,name,description,duration_minutes,price,is_active`,
-      [serviceId,name?.trim() ?? null,description !== undefined,description ?? null,durationMinutes ?? null,price ?? null,isActive ?? null]
+       WHERE id=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=services.shop_id AND m.user_id=$8 AND m.is_active=TRUE)
+       RETURNING id,shop_id,name,description,duration_minutes,price,is_active`,
+      [serviceId,name?.trim() ?? null,description !== undefined,description ?? null,durationMinutes ?? null,price ?? null,isActive ?? null,req.user.id]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Service not found.' });
     res.json({ service: result.rows[0] });
