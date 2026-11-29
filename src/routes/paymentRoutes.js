@@ -217,16 +217,18 @@ function createPaymentRouter(pool, tokenService) {
 
     const client = await pool.connect();
     let reservation;
+    let providerPaymentId;
     try {
       await client.query('BEGIN');
       const locked = await client.query(
-        "SELECT * FROM payments WHERE id=$1 AND status IN ('CAPTURED','PARTIALLY_REFUNDED') FOR UPDATE",
+        "SELECT * FROM payments WHERE id=$1 FOR UPDATE",
         [paymentId]
       );
       if (!locked.rowCount || !locked.rows[0].provider_payment_id) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Captured payment not found.' });
       }
+      providerPaymentId = locked.rows[0].provider_payment_id;
       const existing = await client.query(
         'SELECT * FROM payment_refunds WHERE payment_id=$1 AND idempotency_key=$2',
         [paymentId,idempotencyKey]
@@ -235,6 +237,10 @@ function createPaymentRouter(pool, tokenService) {
         await client.query('COMMIT');
         return res.status(existing.rows[0].status === 'PENDING' ? 202 : 200)
           .json({ refund: existing.rows[0], duplicate: true, reconciliationRequired: existing.rows[0].status === 'PENDING' && !existing.rows[0].provider_refund_id });
+      }
+      if (!['CAPTURED','PARTIALLY_REFUNDED'].includes(locked.rows[0].status)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'This payment is no longer refundable.' });
       }
       const total = await client.query(
         "SELECT COALESCE(SUM(amount_paise),0)::bigint AS refunded FROM payment_refunds WHERE payment_id=$1 AND status IN ('PENDING','PROCESSED')",
@@ -264,7 +270,7 @@ function createPaymentRouter(pool, tokenService) {
     // A timeout is deliberately not retried automatically: Razorpay may have
     // accepted the request even when the response was lost.
     const refund = await razorpay(
-      '/payments/' + encodeURIComponent((await pool.query('SELECT provider_payment_id FROM payments WHERE id=$1',[paymentId])).rows[0].provider_payment_id) + '/refunds',
+      '/payments/' + encodeURIComponent(providerPaymentId) + '/refunds',
       'POST',
       { amount: Number(reservation.amount_paise), notes: { reason: reason || 'Admin initiated refund', idempotencyKey } }
     );
