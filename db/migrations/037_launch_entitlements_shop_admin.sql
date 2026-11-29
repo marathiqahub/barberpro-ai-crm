@@ -17,6 +17,20 @@ BEGIN
   END IF;
 END $$;
 
+-- Preserve the limits advertised by the current public pricing page for
+-- any matching pre-existing plan rows. Unknown/Enterprise tiers remain
+-- unconfigured and fail closed until an operator sets max_barbers explicitly.
+UPDATE barberpro_subscription_plans
+SET max_barbers=CASE
+  WHEN lower(code) LIKE 'solo%' OR lower(name) LIKE 'solo%' THEN 1
+  WHEN lower(code) LIKE 'shop%' OR lower(name) LIKE 'shop%' THEN 5
+  WHEN lower(code) LIKE 'growth%' OR lower(name) LIKE 'growth%' THEN 10
+  ELSE max_barbers END
+WHERE max_barbers IS NULL
+  AND (lower(code) LIKE 'solo%' OR lower(name) LIKE 'solo%'
+    OR lower(code) LIKE 'shop%' OR lower(name) LIKE 'shop%'
+    OR lower(code) LIKE 'growth%' OR lower(name) LIKE 'growth%');
+
 CREATE TABLE IF NOT EXISTS platform_admin_members (
   user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
