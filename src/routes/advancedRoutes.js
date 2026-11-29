@@ -37,7 +37,7 @@ function createAdvancedRouter(pool,tokenService){
  const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
  const hmac=(secret,value)=>crypto.createHmac('sha256',secret).update(value).digest('hex');
  const safeEqual=(a,b)=>{const x=Buffer.from(String(a||''),'hex'),y=Buffer.from(String(b||''),'hex');return x.length===y.length&&x.length>0&&crypto.timingSafeEqual(x,y);};
- async function shopAccess(user,shopId){if(user.role==='ADMIN')return true;const q=await pool.query('SELECT 1 FROM shop_staff WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return q.rowCount>0;}
+ async function shopAccess(user,shopId){if(user.role==='ADMIN'){const a=await pool.query('SELECT 1 FROM shop_admin_members WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return a.rowCount>0;}const q=await pool.query('SELECT 1 FROM shop_staff WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return q.rowCount>0;}
  async function featureEnabled(shopId,feature){
   const sub=await pool.query(`SELECT p.feature_entitlements,ss.status,ss.current_end,ss.trial_ends_at
    FROM shop_subscriptions ss JOIN barberpro_subscription_plans p ON p.id=ss.plan_id
