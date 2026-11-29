@@ -9,6 +9,7 @@ const {generateSecret,encryptSecret,decryptSecret,matchingTotpStep,verifyTotp,ot
 const {toCsv,parseCsv}=require('../advanced/csv');
 const {scheduleAppointmentReminders}=require('../messaging/reminders');
 const {verifyRazorpayWebhook,normalizeSubscriptionWebhook}=require('../subscriptions/webhook');
+const {hasFeatureEntitlement}=require('../subscriptions/entitlements');
 
 function createAdvancedRouter(pool,tokenService){
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
