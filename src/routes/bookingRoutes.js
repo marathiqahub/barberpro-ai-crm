@@ -3,6 +3,7 @@ const { createAuthMiddleware } = require('../auth/middleware');
 const { scheduleAppointmentReminders } = require('../messaging/reminders');
 const { offerWaitlistEntry } = require('./retentionRoutes');
 const { hasExplicitTimezone } = require('../utils/validation');
+const { calculateDepositPaise } = require('../booking/deposit');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[1-9]\d*$/;
@@ -296,32 +297,21 @@ function createBookingRouter(pool, tokenService) {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'That appointment slot is unavailable. Refresh availability and choose another time.' });
       }
-      const policy = await client.query('SELECT deposit_enabled,deposit_type,deposit_value FROM shop_booking_policies WHERE shop_id=$1',[shopId]);
-      let depositDuePaise=0;
-      if(policy.rows[0]?.deposit_enabled){
-        const servicePaise=Math.round(Number(slot.rows[0].price)*100);
-        depositDuePaise=policy.rows[0].deposit_type==='PERCENT'
-          ? Math.round(servicePaise*Number(policy.rows[0].deposit_value)/10000)
-          : Number(policy.rows[0].deposit_value);
-        depositDuePaise=Math.min(servicePaise,depositDuePaise);
-      }
+      const policy = await client.query(
+        'SELECT deposit_enabled,deposit_type,deposit_value FROM shop_booking_policies WHERE shop_id=$1',
+        [shopId]
+      );
+      const depositDuePaise = calculateDepositPaise(slot.rows[0].price, policy.rows[0]);
       const inserted = await client.query(
         `INSERT INTO appointments (shop_id, staff_id, service_id, customer_id, starts_at, ends_at, customer_notes, deposit_due_paise)
          VALUES ($1,$2,$3,$4,$5,$5::timestamptz + make_interval(mins => $6),$7,$8)
          RETURNING id, shop_id, staff_id, service_id, customer_id, starts_at, ends_at, status, customer_notes, created_at`,
         [shopId, staffId, serviceId, req.user.id, new Date(startMs).toISOString(), slot.rows[0].duration_minutes, customerNotes, depositDuePaise]
       );
-      const legacyPolicy=await client.query('SELECT deposits_enabled,deposit_type,deposit_value FROM shop_appointment_policies WHERE shop_id=$1',[shopId]);
-      let deposit=null;
-      if(legacyPolicy.rowCount&&legacyPolicy.rows[0].deposits_enabled){
-        const p=legacyPolicy.rows[0],amount=p.deposit_type==='FIXED'?Number(p.deposit_value):Math.round(Number(slot.rows[0].price)*100*Number(p.deposit_value)/100);
-        if(!Number.isSafeInteger(amount)||amount<100)throw Object.assign(new Error('The shop deposit policy is invalid. Contact the shop before booking.'),{status:400});
-        const savedDeposit=await client.query("INSERT INTO appointment_extra_payments(appointment_id,customer_id,payment_type,amount_paise) VALUES($1,$2,'DEPOSIT',$3) RETURNING id,amount_paise,status",[inserted.rows[0].id,req.user.id,amount]);
-        deposit=savedDeposit.rows[0];
-      }
+      const deposit = null; // Deposit is represented only by appointments.deposit_due_paise.
       await scheduleAppointmentReminders(client,inserted.rows[0],{transactional:true});
       await client.query('COMMIT');
-      res.status(201).json({ appointment: inserted.rows[0], depositRequired:Boolean(deposit), deposit });
+      res.status(201).json({ appointment: { ...inserted.rows[0], deposit_due_paise: depositDuePaise }, depositRequired: depositDuePaise > 0, deposit: null });
     } catch (error) {
       await client.query('ROLLBACK');
       if (error.code === '23P01' || error.code === '23505') {
