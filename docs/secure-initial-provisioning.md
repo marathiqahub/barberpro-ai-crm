@@ -12,12 +12,22 @@ After the release and migration 005 are live, send an HTTPS POST to:
 
 `/api/operator/bootstrap`
 
-Include header `x-operator-secret: YOUR_SECRET` and an empty JSON body. The operation is available only while no ADMIN user exists. It provisions:
+Include header `x-operator-secret: YOUR_SECRET` and a JSON body containing the owner-supplied identities and shop details:
 
-- Vasundhara Kadam — `testvasu@gmail.com` — ADMIN
-- Kimaya Kadam — `testkimaya@gmail.com` — BARBER
-- Aai Ekveera — slug `aai-ekveera`, address `Hiwara, Maharashtra, India`, timezone `Asia/Kolkata`
-- Kimaya's active staff membership at Aai Ekveera
+```json
+{
+  "admin": { "name": "Shop Owner", "email": "owner@example.com" },
+  "barber": { "name": "Barber Name", "email": "barber@example.com" },
+  "shop": {
+    "name": "Shop Name",
+    "slug": "shop-name",
+    "address": "Shop address",
+    "timezone": "Asia/Kolkata"
+  }
+}
+```
+
+Use real, unique account email addresses and a unique URL-safe shop slug. The timezone must be a valid IANA timezone. The operation is available only while no ADMIN user exists. It provisions the submitted ADMIN and BARBER identities, the submitted shop profile, and the barber's active staff membership.
 
 The response contains two random, single-use activation tokens. They are stored in the database only as SHA-256 hashes and expire after 48 hours. The plaintext tokens are returned once only; share each token privately with its intended account holder. Do not save them in logs, tickets, source control, or shared chat.
 
