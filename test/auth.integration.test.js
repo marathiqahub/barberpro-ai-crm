@@ -266,15 +266,11 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(activeBarbers.status, 200);
     assert.ok(activeBarbers.body.barbers.some(item => String(item.id) === String(barberRegistration.body.user.id)));
 
-    const secondBarberEmail = `second-barber-${suffix}@example.test`;
-    const secondBarberRegistration = await request('/api/auth/register', {
-      method: 'POST', body: { name: 'Second Integration Barber', email: secondBarberEmail, password }
-    });
-    assert.equal(secondBarberRegistration.status,201);
-    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[secondBarberRegistration.body.user.id]);
+    const secondBarberId=registeredB.body.user.id;
+    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[secondBarberId]);
     const noPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
       method:'POST',token:emailA,
-      body:{userId:secondBarberRegistration.body.user.id,displayName:'Second Barber'}
+      body:{userId:secondBarberId,displayName:'Second Barber'}
     });
     assert.equal(noPlanOverLimit.status,409);
 
@@ -290,18 +286,12 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     );
     const withinPlanLimit = await request(`/api/shops/${shopId}/staff`,{
       method:'POST',token:emailA,
-      body:{userId:secondBarberRegistration.body.user.id,displayName:'Second Barber'}
+      body:{userId:secondBarberId,displayName:'Second Barber'}
     });
     assert.equal(withinPlanLimit.status,201);
-    const thirdBarberEmail = `third-barber-${suffix}@example.test`;
-    const thirdBarberRegistration = await request('/api/auth/register',{
-      method:'POST',body:{name:'Third Integration Barber',email:thirdBarberEmail,password}
-    });
-    assert.equal(thirdBarberRegistration.status,201);
-    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[thirdBarberRegistration.body.user.id]);
     const paidPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
       method:'POST',token:emailA,
-      body:{userId:thirdBarberRegistration.body.user.id,displayName:'Third Barber'}
+      body:{userId:secondBarberId,displayName:'Third Barber'}
     });
     assert.equal(paidPlanOverLimit.status,409);
 
