@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { createAuthMiddleware } = require('../auth/middleware');
+const { calculateDepositPaise } = require('../booking/deposit');
 
 function createPaymentRouter(pool, tokenService) {
   const router = express.Router();
@@ -57,11 +58,13 @@ function createPaymentRouter(pool, tokenService) {
         return res.json({ payment: existing.rows[0], keyId, order: existing.rows[0].provider_payload?.order || null });
       }
       const serviceAmountPaise = Math.round(Number(found.rows[0].price) * 100);
-      const policyDeposit = found.rows[0].deposit_type === 'PERCENT'
-        ? Math.round(serviceAmountPaise * Number(found.rows[0].deposit_value || 0) / 10000)
-        : Number(found.rows[0].deposit_value || 0);
+      const policyDeposit = calculateDepositPaise(found.rows[0].price, {
+        deposit_enabled: found.rows[0].deposit_enabled,
+        deposit_type: found.rows[0].deposit_type,
+        deposit_value: found.rows[0].deposit_value
+      });
       const amountPaise = purpose === 'NO_SHOW_FEE' ? Number(found.rows[0].no_show_fee_due_paise) :
-        purpose === 'BOOKING_DEPOSIT' ? Math.min(serviceAmountPaise,policyDeposit) : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
+        purpose === 'BOOKING_DEPOSIT' ? policyDeposit : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
       if (purpose === 'BOOKING_DEPOSIT') await client.query('UPDATE appointments SET deposit_due_paise=$2 WHERE id=$1',[appointmentId,amountPaise]);
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
         await client.query('ROLLBACK'); return res.status(400).json({ error: 'Appointment amount must be at least INR 1.' });
@@ -206,17 +209,70 @@ function createPaymentRouter(pool, tokenService) {
     const paymentId = Number(req.params.paymentId);
     const amountPaise = req.body?.amountPaise === undefined ? null : Number(req.body.amountPaise);
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0,240) : null;
-    const payment = await pool.query("SELECT * FROM payments WHERE id=$1 AND status IN ('CAPTURED','PARTIALLY_REFUNDED')", [paymentId]);
-    if (!payment.rowCount || !payment.rows[0].provider_payment_id) return res.status(404).json({ error: 'Captured payment not found.' });
-    const total = await pool.query("SELECT COALESCE(SUM(amount_paise),0)::bigint AS refunded FROM payment_refunds WHERE payment_id=$1 AND status IN ('PENDING','PROCESSED')", [paymentId]);
-    const remaining = Number(payment.rows[0].amount_paise) - Number(total.rows[0].refunded);
-    const amount = amountPaise === null ? remaining : amountPaise;
-    if (!Number.isSafeInteger(amount) || amount < 1 || amount > remaining) return res.status(400).json({ error: 'Refund amount exceeds the remaining captured balance.' });
-    const refund = await razorpay('/payments/' + encodeURIComponent(payment.rows[0].provider_payment_id) + '/refunds', 'POST', { amount, notes: { reason: reason || 'Admin initiated refund' } });
+    const idempotencyKey = req.get('Idempotency-Key') || '';
+    if (!Number.isSafeInteger(paymentId) || paymentId < 1 ||
+        !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+      return res.status(400).json({ error: 'A valid payment ID and Idempotency-Key (8–128 safe characters) are required.' });
+    }
+
+    const client = await pool.connect();
+    let reservation;
+    try {
+      await client.query('BEGIN');
+      const locked = await client.query(
+        "SELECT * FROM payments WHERE id=$1 AND status IN ('CAPTURED','PARTIALLY_REFUNDED') FOR UPDATE",
+        [paymentId]
+      );
+      if (!locked.rowCount || !locked.rows[0].provider_payment_id) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Captured payment not found.' });
+      }
+      const existing = await client.query(
+        'SELECT * FROM payment_refunds WHERE payment_id=$1 AND idempotency_key=$2',
+        [paymentId,idempotencyKey]
+      );
+      if (existing.rowCount) {
+        await client.query('COMMIT');
+        return res.status(existing.rows[0].status === 'PENDING' ? 202 : 200)
+          .json({ refund: existing.rows[0], duplicate: true, reconciliationRequired: existing.rows[0].status === 'PENDING' && !existing.rows[0].provider_refund_id });
+      }
+      const total = await client.query(
+        "SELECT COALESCE(SUM(amount_paise),0)::bigint AS refunded FROM payment_refunds WHERE payment_id=$1 AND status IN ('PENDING','PROCESSED')",
+        [paymentId]
+      );
+      const remaining = Number(locked.rows[0].amount_paise) - Number(total.rows[0].refunded);
+      const amount = amountPaise === null ? remaining : amountPaise;
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > remaining) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Refund amount exceeds the remaining captured balance.' });
+      }
+      const inserted = await client.query(
+        `INSERT INTO payment_refunds (payment_id,amount_paise,status,reason,provider_payload,idempotency_key)
+         VALUES ($1,$2,'PENDING',$3,'{}'::jsonb,$4) RETURNING *`,
+        [paymentId,amount,reason,idempotencyKey]
+      );
+      reservation = inserted.rows[0];
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    // The durable PENDING reservation is committed before the provider call.
+    // A timeout is deliberately not retried automatically: Razorpay may have
+    // accepted the request even when the response was lost.
+    const refund = await razorpay(
+      '/payments/' + encodeURIComponent((await pool.query('SELECT provider_payment_id FROM payments WHERE id=$1',[paymentId])).rows[0].provider_payment_id) + '/refunds',
+      'POST',
+      { amount: Number(reservation.amount_paise), notes: { reason: reason || 'Admin initiated refund', idempotencyKey } }
+    );
     const saved = await pool.query(
-      `INSERT INTO payment_refunds (payment_id,provider_refund_id,amount_paise,status,reason,provider_payload)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING *`,
-      [paymentId, refund.id, amount, refund.status === 'processed' ? 'PROCESSED' : 'PENDING', reason, JSON.stringify(refund)]);
+      `UPDATE payment_refunds SET provider_refund_id=$2,status=$3,provider_payload=$4::jsonb,updated_at=NOW()
+       WHERE id=$1 RETURNING *`,
+      [reservation.id,refund.id,refund.status === 'processed' ? 'PROCESSED' : 'PENDING',JSON.stringify(refund)]
+    );
     if (refund.status === 'processed') {
       await pool.query(
         `UPDATE payments p SET status=CASE
@@ -226,7 +282,7 @@ function createPaymentRouter(pool, tokenService) {
          WHERE p.id=$1 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')`,
         [paymentId]);
     }
-    res.status(201).json({ refund: saved.rows[0] });
+    res.status(201).json({ refund: saved.rows[0], duplicate: false });
   }));
 
   router.get('/mine', ...signedIn, asyncRoute(async (req,res) => {
