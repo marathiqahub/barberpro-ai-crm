@@ -74,7 +74,7 @@ async function requireAnyShopAdmin(req,res,next) {
 // ADMIN role alone is never sufficient to read or mutate shop data.
 app.use('/api', (req,res,next) => {
   let path;
-  try { path=decodeURIComponent(req.path).toLowerCase(); }
+  try { path=decodeURIComponent(req.path).toLowerCase().replace(/\\/+$/,'')||'/'; }
   catch { return res.status(400).json({error:'Invalid request path.'}); }
   let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match && path==='/admin/ai/insights') {
