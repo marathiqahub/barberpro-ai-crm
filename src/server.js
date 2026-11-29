@@ -59,12 +59,12 @@ const requireShopAdmin = createShopAdminMiddleware(pool);
 // endpoints without a shop id retain their separate platform-admin authorization.
 app.use('/api', (req,res,next) => {
   const path=req.path;
-  let match=path.match(/(?:^|\\/)admin\\/shops\\/([1-9]\\d*)(?:\\/|$)/);
+  let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match){
     const protectedShopRoutes=[
-      /^\\/shops\\/([1-9]\\d*)\\/staff(?:\\/|$)/,
-      /^\\/shops\\/([1-9]\\d*)\\/services$/ ,
-      /^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/
+      /^\/shops\/([1-9]\d*)\/staff(?:\/|$)/,
+      /^\/shops\/([1-9]\d*)\/services$/ ,
+      /^\/shops\/([1-9]\d*)\/(?:tax-profile|invoices|daily-close|gst-returns(?:\/|$)|customers(?:\/|$))/
     ];
     if(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.method==='GET'){
       for(const pattern of protectedShopRoutes){match=path.match(pattern);if(match)break;}
@@ -214,7 +214,7 @@ server.requestTimeout = 30_000;
 server.keepAliveTimeout = 5_000;
 
 let shutdownStarted = false;
-async function shutdown() {
+async function shutdown(exitCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
   shuttingDown = true;
@@ -224,7 +224,7 @@ async function shutdown() {
     try {
       await pool.end();
       clearTimeout(forceExit);
-      process.exit(0);
+      process.exit(exitCode);
     } catch (error) {
       console.error('Shutdown failed:', error.message);
       process.exit(1);
@@ -232,5 +232,7 @@ async function shutdown() {
   });
 }
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('uncaughtException', error => { console.error('Fatal uncaught exception:', error); shutdown(1); });
+process.on('unhandledRejection', reason => { console.error('Fatal unhandled rejection:', reason); shutdown(1); });
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));
