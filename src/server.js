@@ -25,6 +25,7 @@ const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
+const { isValidShopId } = require('./utils/validation');
 const { Pool } = require('pg');
 const fs = require('node:fs');
 require('dotenv').config();
