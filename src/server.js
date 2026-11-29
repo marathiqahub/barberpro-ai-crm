@@ -52,34 +52,67 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", 'https://checkout.razorpay.com'], frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com'], connectSrc: ["'self'", 'https://api.razorpay.com'] } } }));
 const bookingTokens = createTokenService(loadAuthConfig());
+const paymentRouter = createPaymentRouter(pool, bookingTokens);
+app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
+app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+
 const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
 const requireShopAdmin = createShopAdminMiddleware(pool);
+async function requireAnyShopAdmin(req,res,next) {
+  try {
+    if(req.user?.role!=='ADMIN')return next();
+    const membership=await pool.query('SELECT shop_id FROM shop_admin_members WHERE user_id=$1 AND is_active=TRUE',[req.user.id]);
+    if(!membership.rowCount)return res.status(403).json({error:'You are not an administrator of any shop.'});
+    req.adminShopIds=membership.rows.map(row=>Number(row.shop_id));
+    return next();
+  } catch(error) { return next(error); }
+}
 
-// All shop-admin APIs are scoped to an explicit shop membership. Platform-level
-// endpoints without a shop id retain their separate platform-admin authorization.
+// Shop-admin requests are checked before reaching any route module. Global
+// ADMIN role alone is never sufficient to read or mutate shop data.
 app.use('/api', (req,res,next) => {
   const path=req.path;
-  let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
+  let match=path.match(/(?:^|\\/)admin\\/shops\\/([1-9]\\d*)(?:\\/|$)/);
+  let scopeType='shop';
+  if(!match && path==='/admin/ai/insights') {
+    const shopId=Number(req.query.shopId);
+    if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required for shop-scoped AI insights.'});
+    match=[null,String(shopId)];
+  }
+  if(!match && path==='/admin/front-desk-users') {
+    const shopId=Number(req.body?.shopId);
+    if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required to manage front-desk users.'});
+    match=[null,String(shopId)];
+  }
   if(!match){
     const protectedShopRoutes=[
-      {pattern:/^\/shops\/([1-9]\d*)\/staff$/,methods:['POST']},
-      {pattern:/^\/shops\/([1-9]\d*)\/services$/,methods:['POST']},
-      {pattern:/^\/shops\/([1-9]\d*)\/(?:tax-profile|invoices|daily-close|gst-returns(?:\/|$)|customers(?:\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/staff$/,methods:['POST']},
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/services$/,methods:['POST']},
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
     ];
     for(const route of protectedShopRoutes){
       if(route.methods.includes(req.method)){match=path.match(route.pattern);if(match)break;}
     }
   }
-  if(!match)return next();
-  req.shopScopeId=Number(match[1]);
-  return authenticateShopAdmin(req,res,()=>{
-    if(req.user?.role!=='ADMIN')return next();
-    return requireShopAdmin(req,res,next);
-  });
+  if(match){
+    req.shopScopeId=Number(match[1]);
+    return authenticateShopAdmin(req,res,()=>{
+      if(req.user?.role!=='ADMIN')return next();
+      return requireShopAdmin(req,res,next);
+    });
+  }
+  const anyShopAdminRoutes=new Set([
+    '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
+    '/admin/reports','/admin/services','/admin/shift-requests'
+  ]);
+  const anyShopAdminMatch=anyShopAdminRoutes.has(path) ||
+    /^\\/admin\\/(?:services|shift-requests)\\/[1-9]\\d+/.test(path);
+  if(anyShopAdminMatch){
+    return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
+  }
+  return next();
 });
-const paymentRouter = createPaymentRouter(pool, bookingTokens);
-app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
-app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+
 
 app.get('/health/live', (req, res) => res.status(200).json({ status: 'ok' }));
 app.get('/health/ready', async (req, res) => {
