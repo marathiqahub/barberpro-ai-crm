@@ -247,10 +247,6 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(barberRegistration.status, 201);
     await pool.query("UPDATE users SET role = 'BARBER' WHERE id = $1", [barberRegistration.body.user.id]);
-    const activeBarbers = await request('/api/admin/barbers', { token: emailA });
-    assert.equal(activeBarbers.status, 200);
-    assert.ok(activeBarbers.body.barbers.some(item => String(item.id) === String(barberRegistration.body.user.id)));
-
     const serviceResponse = await request(`/api/shops/${shopId}/services`, {
       method: 'POST',
       token: emailA,
@@ -266,6 +262,9 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(staffResponse.status, 201);
     const staffId = staffResponse.body.staff.id;
+    const activeBarbers = await request('/api/admin/barbers', { token: emailA });
+    assert.equal(activeBarbers.status, 200);
+    assert.ok(activeBarbers.body.barbers.some(item => String(item.id) === String(barberRegistration.body.user.id)));
 
     const secondBarberEmail = `second-barber-${suffix}@example.test`;
     const secondBarberRegistration = await request('/api/auth/register', {
