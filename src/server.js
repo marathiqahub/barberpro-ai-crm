@@ -62,12 +62,12 @@ app.use('/api', (req,res,next) => {
   let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match){
     const protectedShopRoutes=[
-      /^\/shops\/([1-9]\d*)\/staff(?:\/|$)/,
-      /^\/shops\/([1-9]\d*)\/services$/ ,
-      /^\/shops\/([1-9]\d*)\/(?:tax-profile|invoices|daily-close|gst-returns(?:\/|$)|customers(?:\/|$))/
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/staff$/,methods:['POST']},
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/services$/,methods:['POST']},
+      {pattern:/^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
     ];
-    if(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.method==='GET'){
-      for(const pattern of protectedShopRoutes){match=path.match(pattern);if(match)break;}
+    for(const route of protectedShopRoutes){
+      if(route.methods.includes(req.method)){match=path.match(route.pattern);if(match)break;}
     }
   }
   if(!match)return next();
