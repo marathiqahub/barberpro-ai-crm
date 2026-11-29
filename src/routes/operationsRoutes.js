@@ -19,7 +19,13 @@ function createOperationsRouter(pool, tokenService) {
     return start + '-' + String(start + 1).slice(-2);
   };
   async function shopAccess(user, shopId) {
-    if (user.role === 'ADMIN') return true;
+    if (user.role === 'ADMIN') {
+      const adminMembership = await pool.query(
+        'SELECT 1 FROM shop_admin_members WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',
+        [shopId,user.id]
+      );
+      return adminMembership.rowCount > 0;
+    }
     const result = await pool.query(
       'SELECT 1 FROM shop_front_desk WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',
       [shopId, user.id]
