@@ -23,6 +23,8 @@ const { createWhatsAppAutomationRouter } = require('./routes/whatsappAutomationR
 const { createRetentionRouter } = require('./routes/retentionRoutes');
 const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
+const { createAuthMiddleware } = require('./auth/middleware');
+const { createShopAdminMiddleware } = require('./auth/shop-admin');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
 const { isValidShopId } = require('./utils/validation');
@@ -50,6 +52,31 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", 'https://checkout.razorpay.com'], frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com'], connectSrc: ["'self'", 'https://api.razorpay.com'] } } }));
 const bookingTokens = createTokenService(loadAuthConfig());
+const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
+const requireShopAdmin = createShopAdminMiddleware(pool);
+
+// All shop-admin APIs are scoped to an explicit shop membership. Platform-level
+// endpoints without a shop id retain their separate platform-admin authorization.
+app.use('/api', (req,res,next) => {
+  const path=req.path;
+  let match=path.match(/(?:^|\\/)admin\\/shops\\/([1-9]\\d*)(?:\\/|$)/);
+  if(!match){
+    const protectedShopRoutes=[
+      /^\\/shops\\/([1-9]\\d*)\\/staff(?:\\/|$)/,
+      /^\\/shops\\/([1-9]\\d*)\\/services$/ ,
+      /^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/
+    ];
+    if(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.method==='GET'){
+      for(const pattern of protectedShopRoutes){match=path.match(pattern);if(match)break;}
+    }
+  }
+  if(!match)return next();
+  req.shopScopeId=Number(match[1]);
+  return authenticateShopAdmin(req,res,()=>{
+    if(req.user?.role!=='ADMIN')return next();
+    return requireShopAdmin(req,res,next);
+  });
+});
 const paymentRouter = createPaymentRouter(pool, bookingTokens);
 app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
 app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
