@@ -300,6 +300,19 @@ function createOperatorRouter(pool) {
     finally{client.release();}
   });
 
+  router.post('/platform-admins', requireOperator, async (req,res,next) => {
+    const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
+    if(!email||email.length>254||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))
+      return res.status(400).json({error:'Provide a valid ADMIN email address.'});
+    try{
+      const user=await pool.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE",[email]);
+      if(!user.rowCount)return res.status(404).json({error:'Active ADMIN account not found.'});
+      await pool.query(`INSERT INTO platform_admin_members(user_id) VALUES($1)
+        ON CONFLICT(user_id) DO UPDATE SET is_active=TRUE`,[user.rows[0].id]);
+      return res.status(200).json({assigned:true,userId:user.rows[0].id});
+    }catch(error){return next(error);}
+  });
+
   router.post('/activate', activationLimiter, async (req, res, next) => {
     const { token, password } = req.body ?? {};
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,100}$/.test(token) ||
