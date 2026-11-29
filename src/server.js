@@ -72,8 +72,7 @@ async function requireAnyShopAdmin(req,res,next) {
 // ADMIN role alone is never sufficient to read or mutate shop data.
 app.use('/api', (req,res,next) => {
   const path=req.path;
-  let match=path.match(/(?:^|\\/)admin\\/shops\\/([1-9]\\d*)(?:\\/|$)/);
-  let scopeType='shop';
+  let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match && path==='/admin/ai/insights') {
     const shopId=Number(req.query.shopId);
     if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required for shop-scoped AI insights.'});
@@ -86,9 +85,9 @@ app.use('/api', (req,res,next) => {
   }
   if(!match){
     const protectedShopRoutes=[
-      {pattern:/^\\/shops\\/([1-9]\\d*)\\/staff$/,methods:['POST']},
-      {pattern:/^\\/shops\\/([1-9]\\d*)\\/services$/,methods:['POST']},
-      {pattern:/^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
+      {pattern:/^\/shops\/([1-9]\d*)\/staff$/,methods:['POST']},
+      {pattern:/^\/shops\/([1-9]\d*)\/services$/,methods:['POST']},
+      {pattern:/^\/shops\/([1-9]\d*)\/(?:tax-profile|invoices|daily-close|gst-returns(?:\/|$)|customers(?:\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
     ];
     for(const route of protectedShopRoutes){
       if(route.methods.includes(req.method)){match=path.match(route.pattern);if(match)break;}
@@ -106,7 +105,7 @@ app.use('/api', (req,res,next) => {
     '/admin/reports','/admin/services','/admin/shift-requests'
   ]);
   const anyShopAdminMatch=anyShopAdminRoutes.has(path) ||
-    /^\\/admin\\/(?:services|shift-requests)\\/[1-9]\\d+/.test(path);
+    /^\/admin\/(?:services|shift-requests)\/[1-9]\d+/.test(path);
   if(anyShopAdminMatch){
     return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
   }
