@@ -279,7 +279,7 @@ function createOperatorRouter(pool) {
     const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
     const role=req.body?.role||'SHOP_OWNER';
     if(!Number.isSafeInteger(shopId)||shopId<1||!email||email.length>254||
-      !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!['SHOP_OWNER','SHOP_ADMIN'].includes(role)){
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['SHOP_OWNER','SHOP_ADMIN'].includes(role)){
       return res.status(400).json({error:'Provide a valid shopId, ADMIN email and SHOP_OWNER or SHOP_ADMIN role.'});
     }
     const client=await pool.connect();
