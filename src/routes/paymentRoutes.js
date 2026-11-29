@@ -1,7 +1,6 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { createAuthMiddleware } = require('../auth/middleware');
-const { calculateDepositPaise } = require('../booking/deposit');
 
 function createPaymentRouter(pool, tokenService) {
   const router = express.Router();
@@ -39,9 +38,8 @@ function createPaymentRouter(pool, tokenService) {
     try {
       await client.query('BEGIN');
       const found = await client.query(
-        `SELECT a.id,a.customer_id,a.status,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,sv.price,
-          bp.deposit_enabled,bp.deposit_type,bp.deposit_value
-         FROM appointments a JOIN services sv ON sv.id=a.service_id LEFT JOIN shop_booking_policies bp ON bp.shop_id=a.shop_id
+        `SELECT a.id,a.customer_id,a.status,a.deposit_due_paise,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,sv.price
+         FROM appointments a JOIN services sv ON sv.id=a.service_id
          WHERE a.id=$1 AND a.customer_id=$2 FOR UPDATE OF a`, [appointmentId, req.user.id]);
       if (!found.rowCount || (!['BOOKED','CONFIRMED','COMPLETED'].includes(found.rows[0].status) && !(found.rows[0].status==='NO_SHOW' && req.body?.paymentPurpose==='NO_SHOW_FEE'))) {
         await client.query('ROLLBACK'); return res.status(404).json({ error: 'Payable appointment not found.' });
@@ -58,14 +56,10 @@ function createPaymentRouter(pool, tokenService) {
         return res.json({ payment: existing.rows[0], keyId, order: existing.rows[0].provider_payload?.order || null });
       }
       const serviceAmountPaise = Math.round(Number(found.rows[0].price) * 100);
-      const policyDeposit = calculateDepositPaise(found.rows[0].price, {
-        deposit_enabled: found.rows[0].deposit_enabled,
-        deposit_type: found.rows[0].deposit_type,
-        deposit_value: found.rows[0].deposit_value
-      });
       const amountPaise = purpose === 'NO_SHOW_FEE' ? Number(found.rows[0].no_show_fee_due_paise) :
-        purpose === 'BOOKING_DEPOSIT' ? policyDeposit : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
-      if (purpose === 'BOOKING_DEPOSIT') await client.query('UPDATE appointments SET deposit_due_paise=$2 WHERE id=$1',[appointmentId,amountPaise]);
+        purpose === 'BOOKING_DEPOSIT'
+          ? Math.max(0,Number(found.rows[0].deposit_due_paise||0)-Number(found.rows[0].deposit_paid_paise||0))
+          : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
         await client.query('ROLLBACK'); return res.status(400).json({ error: 'Appointment amount must be at least INR 1.' });
       }
@@ -217,16 +211,20 @@ function createPaymentRouter(pool, tokenService) {
 
     const client = await pool.connect();
     let reservation;
+    let providerPaymentId;
+    let lockedPaymentPurpose;
     try {
       await client.query('BEGIN');
       const locked = await client.query(
-        "SELECT * FROM payments WHERE id=$1 AND status IN ('CAPTURED','PARTIALLY_REFUNDED') FOR UPDATE",
+        "SELECT * FROM payments WHERE id=$1 FOR UPDATE",
         [paymentId]
       );
       if (!locked.rowCount || !locked.rows[0].provider_payment_id) {
         await client.query('ROLLBACK');
         return res.status(404).json({ error: 'Captured payment not found.' });
       }
+      providerPaymentId = locked.rows[0].provider_payment_id;
+      lockedPaymentPurpose = locked.rows[0].payment_purpose;
       const existing = await client.query(
         'SELECT * FROM payment_refunds WHERE payment_id=$1 AND idempotency_key=$2',
         [paymentId,idempotencyKey]
@@ -235,6 +233,10 @@ function createPaymentRouter(pool, tokenService) {
         await client.query('COMMIT');
         return res.status(existing.rows[0].status === 'PENDING' ? 202 : 200)
           .json({ refund: existing.rows[0], duplicate: true, reconciliationRequired: existing.rows[0].status === 'PENDING' && !existing.rows[0].provider_refund_id });
+      }
+      if (!['CAPTURED','PARTIALLY_REFUNDED'].includes(locked.rows[0].status)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'This payment is no longer refundable.' });
       }
       const total = await client.query(
         "SELECT COALESCE(SUM(amount_paise),0)::bigint AS refunded FROM payment_refunds WHERE payment_id=$1 AND status IN ('PENDING','PROCESSED')",
@@ -264,25 +266,53 @@ function createPaymentRouter(pool, tokenService) {
     // A timeout is deliberately not retried automatically: Razorpay may have
     // accepted the request even when the response was lost.
     const refund = await razorpay(
-      '/payments/' + encodeURIComponent((await pool.query('SELECT provider_payment_id FROM payments WHERE id=$1',[paymentId])).rows[0].provider_payment_id) + '/refunds',
+      '/payments/' + encodeURIComponent(providerPaymentId) + '/refunds',
       'POST',
       { amount: Number(reservation.amount_paise), notes: { reason: reason || 'Admin initiated refund', idempotencyKey } }
     );
-    const saved = await pool.query(
-      `UPDATE payment_refunds SET provider_refund_id=$2,status=$3,provider_payload=$4::jsonb,updated_at=NOW()
-       WHERE id=$1 RETURNING *`,
-      [reservation.id,refund.id,refund.status === 'processed' ? 'PROCESSED' : 'PENDING',JSON.stringify(refund)]
-    );
-    if (refund.status === 'processed') {
-      await pool.query(
-        `UPDATE payments p SET status=CASE
-           WHEN (SELECT COALESCE(SUM(r.amount_paise),0) FROM payment_refunds r
-                 WHERE r.payment_id=p.id AND r.status='PROCESSED') >= p.amount_paise THEN 'REFUNDED'
-           ELSE 'PARTIALLY_REFUNDED' END, updated_at=NOW()
-         WHERE p.id=$1 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')`,
-        [paymentId]);
+    const finalizeClient = await pool.connect();
+    let saved;
+    try {
+      await finalizeClient.query('BEGIN');
+      const savedResult = await finalizeClient.query(
+        `UPDATE payment_refunds SET provider_refund_id=$2,status=$3,provider_payload=$4::jsonb,updated_at=NOW()
+         WHERE id=$1 RETURNING *`,
+        [reservation.id,refund.id,refund.status === 'processed' ? 'PROCESSED' : 'PENDING',JSON.stringify(refund)]
+      );
+      if (!savedResult.rowCount) throw new Error('Refund reservation disappeared before provider reconciliation.');
+      saved = savedResult.rows[0];
+      if (refund.status === 'processed') {
+        await finalizeClient.query(
+          `UPDATE payments p SET status=CASE
+             WHEN (SELECT COALESCE(SUM(r.amount_paise),0) FROM payment_refunds r
+                   WHERE r.payment_id=p.id AND r.status='PROCESSED') >= p.amount_paise THEN 'REFUNDED'
+             ELSE 'PARTIALLY_REFUNDED' END, updated_at=NOW()
+           WHERE p.id=$1 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')`,
+          [paymentId]);
+        if (lockedPaymentPurpose === 'BOOKING_DEPOSIT') {
+          await finalizeClient.query(
+            `UPDATE appointments a SET deposit_paid_paise=(
+               SELECT COALESCE(SUM(GREATEST(p.amount_paise-COALESCE((
+                 SELECT SUM(r.amount_paise) FROM payment_refunds r
+                 WHERE r.payment_id=p.id AND r.status='PROCESSED'
+               ),0),0)),0)
+               FROM payments p
+               WHERE p.appointment_id=a.id AND p.payment_purpose='BOOKING_DEPOSIT'
+                 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED')
+             ),updated_at=NOW()
+             WHERE a.id=(SELECT appointment_id FROM payments WHERE id=$1)`,
+            [paymentId]
+          );
+        }
+      }
+      await finalizeClient.query('COMMIT');
+    } catch (error) {
+      await finalizeClient.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      finalizeClient.release();
     }
-    res.status(201).json({ refund: saved.rows[0], duplicate: false });
+    res.status(201).json({ refund: saved, duplicate: false });
   }));
 
   router.get('/mine', ...signedIn, asyncRoute(async (req,res) => {

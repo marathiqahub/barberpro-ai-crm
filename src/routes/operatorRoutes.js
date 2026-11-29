@@ -56,13 +56,13 @@ function createOperatorRouter(pool) {
         name: clean(shopInput.name),
         slug: clean(shopInput.slug).toLowerCase(),
         address: clean(shopInput.address),
-        timezone: clean(shopInput.timezone) || 'Asia/Kolkata'
+        timezone: clean(shopInput.timezone)
       };
-      const validEmail = value => value.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value);
+      const validEmail = value => value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
       if (definitions.some(item => !item.name || item.name.length > 120 || !validEmail(item.email)) ||
           definitions[0].email === definitions[1].email ||
           !shop.name || shop.name.length > 160 ||
-          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(shop.slug) ||
+          !shop.slug || shop.slug.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(shop.slug) ||
           shop.address.length > 500 || shop.timezone.length > 80) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'Provide admin {name,email}, barber {name,email}, and shop {name,slug,address,timezone}. Use unique valid emails and a URL-safe shop slug.' });

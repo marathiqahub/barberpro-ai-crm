@@ -8,13 +8,21 @@ function calculateDepositPaise(priceRupees, policy) {
       !Number.isSafeInteger(value) || value < 0) {
     throw new RangeError('Invalid shop deposit policy or service price.');
   }
+  if (!['PERCENT','FIXED'].includes(policy.deposit_type) ||
+      (policy.deposit_type === 'PERCENT' && value > 10000)) {
+    throw new RangeError('Deposit policy type or percentage is outside the supported range.');
+  }
   const amount = policy.deposit_type === 'PERCENT'
     ? Math.round(servicePaise * value / 10000)
     : value;
   if (!Number.isSafeInteger(amount) || amount < 0) {
     throw new RangeError('Invalid shop deposit amount.');
   }
-  return Math.min(servicePaise, amount);
+  const boundedAmount = Math.min(servicePaise, amount);
+  if (boundedAmount > 0 && boundedAmount < 100) {
+    throw new RangeError('A configured deposit must be at least INR 1.');
+  }
+  return boundedAmount;
 }
 
 module.exports = { calculateDepositPaise };

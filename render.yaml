@@ -1,3 +1,6 @@
+# Owner approval is required before changing web/database plans or syncing this Blueprint.
+# The web and database remain free here; that is not a production availability guarantee.
+# This Blueprint also declares a paid Starter Cron service; review recurring cost before sync.
 databases:
   - name: barberpro-ai-crm-db
     region: singapore
