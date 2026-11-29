@@ -21,4 +21,6 @@ test('disabled and zero-value policies produce no deposit',()=>{
 test('invalid money or policy values are rejected',()=>{
   assert.throws(()=>calculateDepositPaise(-1,{deposit_enabled:true,deposit_type:'FIXED',deposit_value:100}),RangeError);
   assert.throws(()=>calculateDepositPaise(100,{deposit_enabled:true,deposit_type:'PERCENT',deposit_value:-1}),RangeError);
+  assert.throws(()=>calculateDepositPaise(100,{deposit_enabled:true,deposit_type:'PERCENT',deposit_value:10001}),RangeError);
+  assert.throws(()=>calculateDepositPaise(100,{deposit_enabled:true,deposit_type:'FIXED',deposit_value:50}),RangeError);
 });
