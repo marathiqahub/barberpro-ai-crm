@@ -20,6 +20,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   return data;
  }
  async function planBarberCapacity(db,shopId,planId){
+  await db.query('SELECT id FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
   const result=await db.query(`SELECT p.max_barbers,
     (SELECT COUNT(*)::int FROM shop_staff st WHERE st.shop_id=$1 AND st.is_active=TRUE) AS active_barbers
     FROM barberpro_subscription_plans p WHERE p.id=$2 AND p.is_active=TRUE`,[shopId,planId]);
@@ -51,18 +52,30 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   if(!planId||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500||
     (features!==undefined&&(!features||typeof features!=='object'||Array.isArray(features)||Object.values(features).some(v=>typeof v!=='boolean'))))
     return s.status(400).json({error:'Provide maxBarbers from 1 to 500 and optional boolean feature entitlements.'});
-  const overLimit=await pool.query(`SELECT ss.shop_id,COUNT(st.id)::int AS active_barbers
-    FROM shop_subscriptions ss LEFT JOIN shop_staff st ON st.shop_id=ss.shop_id AND st.is_active=TRUE
-    WHERE ss.plan_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()))
-      OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
-    GROUP BY ss.shop_id HAVING COUNT(st.id)>$2`,[planId,maxBarbers]);
-  if(overLimit.rowCount)return s.status(409).json({error:'This limit is below the current active barber count for one or more subscribed shops.',shops:overLimit.rows});
-  const out=await pool.query(`UPDATE barberpro_subscription_plans SET max_barbers=$2,
-    feature_entitlements=COALESCE($3::jsonb,feature_entitlements),updated_at=NOW()
-    WHERE id=$1 RETURNING *`,[planId,maxBarbers,features===undefined?null:JSON.stringify(features)]);
-  if(!out.rowCount)return s.status(404).json({error:'Subscription plan not found.'});
-  s.json({plan:out.rows[0]});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const lockedPlan=await client.query('SELECT id FROM barberpro_subscription_plans WHERE id=$1 FOR UPDATE',[planId]);
+    if(!lockedPlan.rowCount){await client.query('ROLLBACK');return s.status(404).json({error:'Subscription plan not found.'});}
+    await client.query(`SELECT sh.id FROM shops sh JOIN shop_subscriptions ss ON ss.shop_id=sh.id
+      WHERE ss.plan_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()))
+        OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
+      ORDER BY sh.id FOR UPDATE OF sh`,[planId]);
+    const overLimit=await client.query(`SELECT ss.shop_id,COUNT(st.id)::int AS active_barbers
+      FROM shop_subscriptions ss LEFT JOIN shop_staff st ON st.shop_id=ss.shop_id AND st.is_active=TRUE
+      WHERE ss.plan_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()))
+        OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
+      GROUP BY ss.shop_id HAVING COUNT(st.id)>$2`,[planId,maxBarbers]);
+    if(overLimit.rowCount){await client.query('ROLLBACK');return s.status(409).json({error:'This limit is below the current active barber count for one or more subscribed shops.',shops:overLimit.rows});}
+    const out=await client.query(`UPDATE barberpro_subscription_plans SET max_barbers=$2,
+      feature_entitlements=COALESCE($3::jsonb,feature_entitlements),updated_at=NOW()
+      WHERE id=$1 RETURNING *`,[planId,maxBarbers,features===undefined?null:JSON.stringify(features)]);
+    await client.query('COMMIT');
+    return s.json({plan:out.rows[0]});
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+  finally{client.release();}
  }));
+
  r.post('/shops/:shopId/subscription/trial',...signed,billing,wrap(async(q,s)=>{
   const planId=validId(q.body?.planId);if(!planId)return s.status(400).json({error:'Valid planId is required.'});
   const c=await pool.connect();try{await c.query('BEGIN');
