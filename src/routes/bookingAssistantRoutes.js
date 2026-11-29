@@ -3,7 +3,6 @@ const express=require('express');
 const rateLimit=require('express-rate-limit');
 const {createAuthMiddleware}=require('../auth/middleware');
 const {scheduleAppointmentReminders}=require('../messaging/reminders');
-const {calculateDepositPaise}=require('../booking/deposit');
 function createBookingAssistantRouter(pool,tokens){
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokens),customer=[authenticate,requireRole('CUSTOMER')];
  const limit=rateLimit({windowMs:60000,limit:20,standardHeaders:'draft-7',legacyHeaders:false});
