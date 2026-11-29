@@ -383,6 +383,14 @@ function createAdvancedRouter(pool,tokenService){
    if(existing.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'This shop already has a pending or active subscription.'});}
    const plan=await c.query('SELECT * FROM barberpro_subscription_plans WHERE id=$1 AND is_active=TRUE',[planId]);
    if(!plan.rowCount||!plan.rows[0].razorpay_plan_id){await c.query('ROLLBACK');return s.status(404).json({error:'Configured Razorpay plan not found.'});}
+   const capacity=await c.query(`SELECT p.max_barbers,
+     (SELECT COUNT(*)::int FROM shop_staff st WHERE st.shop_id=$1 AND st.is_active=TRUE) AS active_barbers
+     FROM barberpro_subscription_plans p WHERE p.id=$2`,[shopId,planId]);
+   const limit=Number(capacity.rows[0]?.max_barbers),active=Number(capacity.rows[0]?.active_barbers||0);
+   if(!capacity.rowCount||!Number.isInteger(limit)||limit<1||active>limit){
+    await c.query('ROLLBACK');
+    return s.status(409).json({error:'The selected plan must have a configured barber limit that covers this shop.',barberLimit:Number.isInteger(limit)?limit:null,activeBarbers:active});
+   }
    const sub=await razorpay('/subscriptions','POST',{plan_id:plan.rows[0].razorpay_plan_id,total_count:plan.rows[0].billing_period==='YEARLY'?5:60,quantity:1,customer_notify:0,notes:{shopId:String(shopId),planId:String(planId),shopName:shop.rows[0].name}});
    const saved=await c.query(`INSERT INTO shop_subscriptions(shop_id,plan_id,razorpay_subscription_id,status,short_url,provider_payload,created_by) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING *`,[shopId,planId,sub.id,sub.status?.toUpperCase()||'CREATED',sub.short_url,JSON.stringify(sub),q.user.id]);
    await c.query('COMMIT');s.status(201).json({subscription:saved.rows[0],checkoutUrl:sub.short_url});
