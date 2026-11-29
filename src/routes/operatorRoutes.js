@@ -58,7 +58,7 @@ function createOperatorRouter(pool) {
         address: clean(shopInput.address),
         timezone: clean(shopInput.timezone) || 'Asia/Kolkata'
       };
-      const validEmail = value => value.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value);
+      const validEmail = value => value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
       if (definitions.some(item => !item.name || item.name.length > 120 || !validEmail(item.email)) ||
           definitions[0].email === definitions[1].email ||
           !shop.name || shop.name.length > 160 ||
