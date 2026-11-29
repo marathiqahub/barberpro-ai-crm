@@ -15,6 +15,12 @@ function createHarness(){
       if(sql.includes('FROM users u WHERE u.id=$1')){
         return {rowCount:1,rows:[{id:1,role:'ADMIN',name:'Admin',email:'admin@test.invalid'}]};
       }
+      if(sql.startsWith('UPDATE payment_refunds SET provider_refund_id=')){
+        const row=refunds.find(r=>r.id===params[0]);
+        if(!row)return {rowCount:0,rows:[]};
+        row.provider_refund_id=params[1];row.status=params[2];row.provider_payload=JSON.parse(params[3]);
+        return {rowCount:1,rows:[{...row}]};
+      }
       if(sql.startsWith('UPDATE payments p SET status=CASE')){
         const id=params[0],rows=refunds.filter(r=>r.payment_id===id&&r.status==='PROCESSED');
         payment.status=rows.reduce((n,r)=>n+r.amount_paise,0)>=payment.amount_paise?'REFUNDED':'PARTIALLY_REFUNDED';
