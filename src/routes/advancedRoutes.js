@@ -190,13 +190,13 @@ function createAdvancedRouter(pool,tokenService){
   const status=['REQUESTED','APPROVED','DECLINED','CANCELLED'].includes(q.query.status)?q.query.status:'REQUESTED';
   const out=await pool.query(`SELECT r.*,sh.name shop_name,st.display_name staff_name,target.display_name target_staff_name
    FROM shop_staff_shift_requests r JOIN shops sh ON sh.id=r.shop_id JOIN shop_staff st ON st.id=r.staff_id
-   LEFT JOIN shop_staff target ON target.id=r.target_staff_id WHERE r.status=$1 ORDER BY r.created_at`,[status]);s.json({requests:out.rows});
+   LEFT JOIN shop_staff target ON target.id=r.target_staff_id WHERE r.status=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=r.shop_id AND m.user_id=$2 AND m.is_active=TRUE) ORDER BY r.created_at`,[status,q.user.id]);s.json({requests:out.rows});
  }));
  r.post('/admin/shift-requests/:requestId/review',...admin,wrap(async(q,s)=>{
   const requestId=id(q.params.requestId),decision=q.body?.decision,note=String(q.body?.note||'').slice(0,500);
   if(!requestId||!['APPROVED','DECLINED'].includes(decision))return s.status(400).json({error:'decision must be APPROVED or DECLINED.'});
   const c=await pool.connect();try{await c.query('BEGIN');
-   const req=await c.query('SELECT * FROM shop_staff_shift_requests WHERE id=$1 AND status=\'REQUESTED\' FOR UPDATE',[requestId]);
+   const req=await c.query('SELECT * FROM shop_staff_shift_requests WHERE id=$1 AND status=\'REQUESTED\' AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=shop_staff_shift_requests.shop_id AND m.user_id=$2 AND m.is_active=TRUE) FOR UPDATE',[requestId,q.user.id]);
    if(!req.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Pending shift request not found.'});}
    const x=req.rows[0];
    if(decision==='APPROVED'&&x.request_type==='TIME_OFF'){
@@ -231,7 +231,7 @@ function createAdvancedRouter(pool,tokenService){
   const serviceId=id(q.params.serviceId),cleanup=Number(q.body?.cleanupMinutes),chemical=q.body?.chemicalConsentRequired;
   if(!serviceId||!Number.isInteger(cleanup)||cleanup<0||cleanup>120||typeof chemical!=='boolean')return s.status(400).json({error:'Provide cleanupMinutes (0–120) and chemicalConsentRequired boolean.'});
   const c=await pool.connect();try{await c.query('BEGIN');
-   const out=await c.query('UPDATE services SET cleanup_minutes=$2,chemical_consent_required=$3,updated_at=NOW() WHERE id=$1 RETURNING id,shop_id,name,cleanup_minutes,chemical_consent_required',[serviceId,cleanup,chemical]);
+   const out=await c.query('UPDATE services SET cleanup_minutes=$2,chemical_consent_required=$3,updated_at=NOW() WHERE id=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=services.shop_id AND m.user_id=$4 AND m.is_active=TRUE) RETURNING id,shop_id,name,cleanup_minutes,chemical_consent_required',[serviceId,cleanup,chemical,q.user.id]);
    if(!out.rowCount){await c.query('ROLLBACK');return s.sendStatus(404);}
    await c.query("UPDATE appointments SET ends_at=ends_at WHERE service_id=$1 AND status IN('BOOKED','CONFIRMED') AND starts_at>NOW()",[serviceId]);
    await c.query('COMMIT');s.json({service:out.rows[0]});
