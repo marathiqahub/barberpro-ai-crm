@@ -11,6 +11,7 @@ test('legacy deposit and no-show policy writes stay synchronized with canonical 
  try{
   const shop=await pool.query("INSERT INTO shops(name,slug) VALUES('Legacy policy test',$1) RETURNING id",[slug]);
   shopId=shop.rows[0].id;
+  await pool.query(`INSERT INTO shop_booking_policies(shop_id,deposit_enabled,deposit_type,deposit_value,no_show_fee_paise) VALUES($1,FALSE,'FIXED',0,0)`,[shopId]);
   await pool.query(`INSERT INTO shop_appointment_policies
     (shop_id,deposits_enabled,deposit_type,deposit_value,cancellation_window_hours,no_show_fee_paise)
     VALUES($1,TRUE,'PERCENT',25,6,500)`,[shopId]);
