@@ -31,7 +31,7 @@ Keep backup artifacts in encrypted, access-controlled storage outside the web se
 Run this checklist once per month and after major schema changes:
 1. Select the latest known-good backup and verify its SHA-256 checksum.
 2. Restore it into an isolated temporary PostgreSQL database; never use the production connection string as `RESTORE_DATABASE_URL`.
-3. Run `scripts/preview-migration-036.sh` against the isolated restored copy and review the read-only backfill counts/sample rows before applying migration 036.
+3. Run `npm run db:preview:036` against the isolated restored copy and review the read-only backfill counts/sample rows before applying migration 036.
 4. Run `npm run db:migrate` against the isolated restored copy only if the drill is intended to validate pending migrations; preserve a pre-migration copy for comparison.
 5. Start a staging app against the restored database.
 6. Verify shop/admin membership, customer/barber login, upcoming appointments, queue, deposits, invoices and payment/refund references.
