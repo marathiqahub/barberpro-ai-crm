@@ -8,7 +8,7 @@ Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_SUBSCRIPTION_WE
 The Admin workspace provides plan creation, trial start, paid checkout-link creation, current subscription status and cancellation controls. A shop receives paid access only after the verified Razorpay webhook confirms activation; creating a checkout link does not grant access.
 
 ## Shop billing endpoints
-A platform ADMIN, SHOP_OWNER or BILLING_ADMIN membership may manage that shop only:
+Only a user with an active `shop_billing_members` row for that shop and role `SHOP_OWNER` or `BILLING_ADMIN` may manage its billing. A platform administrator is not implicitly a billing member:
 - `POST /api/shops/:shopId/subscription/trial` — start one 14-day trial (body: `planId`).
 
 The existing `reminders:deliver` worker expires elapsed trials when it runs. The Render Blueprint declares a Starter Cron service; automatic expiry is operational only after that service is provisioned and its run is verified.
