@@ -122,7 +122,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
       cancelled_at=CASE WHEN $2::varchar='CANCELLED' THEN NOW() ELSE cancelled_at END,last_webhook_created_at=COALESCE($6,last_webhook_created_at),updated_at=NOW() WHERE id=$1`,
       [sub.id,status,String(entity.current_start||''),String(entity.current_end||''),String(entity.charge_at||''),eventTime]);
     else if(isFresh&&eventTime)await c.query('UPDATE shop_subscriptions SET last_webhook_created_at=$2,updated_at=NOW() WHERE id=$1',[sub.id,eventTime]);
-    if(event==='subscription.halted'&&isFresh)await c.query("UPDATE shop_subscriptions SET last_payment_failed_at=NOW(),failure_count=failure_count+1,reminder_sent_at=NULL WHERE id=$1",[sub.id]);
+    if(event==='subscription.halted'&&isFresh&&String(payment.status||'').toLowerCase()!=='failed')await c.query("UPDATE shop_subscriptions SET last_payment_failed_at=NOW(),failure_count=failure_count+1,reminder_sent_at=NULL WHERE id=$1",[sub.id]);
     if(payment.id){
      const paymentStatus=String(payment.status||'').toLowerCase(),mappedPaymentStatus={captured:'CAPTURED',failed:'FAILED',refunded:'REFUNDED'}[paymentStatus];
      if(mappedPaymentStatus){
