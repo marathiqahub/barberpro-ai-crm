@@ -117,7 +117,7 @@ app.use('/api', (req,res,next) => {
   const platformOnly =
     (path==='/shops' && req.method==='POST') ||
     (path==='/admin/subscription-plans' && req.method==='POST') ||
-    (/^\\/admin\\/subscription-plans\\/[1-9]\\d+$/.test(path) && req.method==='PATCH') ||
+    (/^\/admin\/subscription-plans\/[1-9]\d+$/.test(path) && req.method==='PATCH') ||
     (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
     (path==='/marketing/leads' && req.method==='GET');
   if(platformOnly){
