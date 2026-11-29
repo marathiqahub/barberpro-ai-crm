@@ -216,8 +216,11 @@ function createPaymentRouter(pool, tokenService) {
     try {
       await client.query('BEGIN');
       const locked = await client.query(
-        "SELECT * FROM payments WHERE id=$1 FOR UPDATE",
-        [paymentId]
+        `SELECT p.* FROM payments p WHERE p.id=$1 AND EXISTS(
+          SELECT 1 FROM appointments a JOIN shop_admin_members m ON m.shop_id=a.shop_id AND m.user_id=$2 AND m.is_active=TRUE
+          WHERE a.id=p.appointment_id
+        ) FOR UPDATE`,
+        [paymentId,req.user.id]
       );
       if (!locked.rowCount || !locked.rows[0].provider_payment_id) {
         await client.query('ROLLBACK');
@@ -329,7 +332,8 @@ function createPaymentRouter(pool, tokenService) {
       `SELECT p.id,p.appointment_id,p.provider_order_id,p.provider_payment_id,p.amount_paise,p.currency,p.status,p.created_at,
        COALESCE(SUM(r.amount_paise) FILTER (WHERE r.status IN ('PENDING','PROCESSED')),0)::bigint AS refunded_paise
        FROM payments p LEFT JOIN payment_refunds r ON r.payment_id=p.id
-       GROUP BY p.id ORDER BY p.created_at DESC LIMIT 500`);
+       WHERE EXISTS(SELECT 1 FROM appointments a JOIN shop_admin_members m ON m.shop_id=a.shop_id AND m.user_id=$1 AND m.is_active=TRUE WHERE a.id=p.appointment_id)
+       GROUP BY p.id ORDER BY p.created_at DESC LIMIT 500`,[req.user.id]);
     res.json({ payments: result.rows });
   }));
   return router;
