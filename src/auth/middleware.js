@@ -1,5 +1,18 @@
+function decodeCookiePart(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // Cookie headers are attacker-controlled. Preserve malformed octets as raw
+    // text so a bad cookie cannot reject the async authentication middleware.
+    return value;
+  }
+}
 function parseCookies(header='') {
-  return Object.fromEntries(String(header).split(';').map(v=>v.trim()).filter(Boolean).map(v=>{const i=v.indexOf('=');return [decodeURIComponent(v.slice(0,i)),decodeURIComponent(v.slice(i+1))];}));
+  return Object.fromEntries(String(header).split(';').map(v=>v.trim()).filter(Boolean).map(v=>{
+    const i=v.indexOf('=');
+    if (i < 0) return [decodeCookiePart(v), ''];
+    return [decodeCookiePart(v.slice(0,i)),decodeCookiePart(v.slice(i+1))];
+  }));
 }
 function createAuthMiddleware(pool, tokenService) {
  async function authenticate(req,res,next) {

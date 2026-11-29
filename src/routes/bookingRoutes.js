@@ -2,9 +2,11 @@ const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { scheduleAppointmentReminders } = require('../messaging/reminders');
 const { offerWaitlistEntry } = require('./retentionRoutes');
+const { hasExplicitTimezone } = require('../utils/validation');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[1-9]\d*$/;
+const HAS_EXPLICIT_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 
 function createBookingRouter(pool, tokenService) {
   const router = express.Router();
@@ -254,9 +256,10 @@ function createBookingRouter(pool, tokenService) {
     const shopId = parseId(rawShopId);
     const serviceId = parseId(rawServiceId);
     const staffId = parseId(rawStaffId);
-    const startMs = Date.parse(startsAt);
+    const hasTimezone = hasExplicitTimezone(startsAt);
+    const startMs = hasTimezone ? Date.parse(startsAt) : NaN;
     if (!shopId || !serviceId || !staffId || !Number.isFinite(startMs) || typeof startsAt !== 'string' || !startsAt.includes('T') || (customerNotes !== null && (typeof customerNotes !== 'string' || customerNotes.length > 1000))) {
-      return res.status(400).json({ error: 'Provide shopId, serviceId, staffId and an ISO startsAt timestamp.' });
+      return res.status(400).json({ error: 'Provide shopId, serviceId, staffId and an ISO startsAt timestamp with an explicit Z or UTC offset.' });
     }
     const client = await pool.connect();
     try {

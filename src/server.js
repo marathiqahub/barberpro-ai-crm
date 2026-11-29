@@ -25,6 +25,7 @@ const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
+const { isValidShopId } = require('./utils/validation');
 const { Pool } = require('pg');
 const fs = require('node:fs');
 require('dotenv').config();
@@ -140,7 +141,7 @@ app.post(
 );
 
 const publicDir = require('node:path').join(__dirname, '..', 'public');
-app.get('/queue/:shopId', (req,res) => { if (!/^[1-9]\\d*$/.test(req.params.shopId)) return res.sendStatus(404); res.set('Cache-Control','no-store'); res.sendFile(require('node:path').join(publicDir,'queue.html')); });
+app.get('/queue/:shopId', (req,res) => { if (!/^[1-9]\d*$/.test(req.params.shopId)) return res.sendStatus(404); res.set('Cache-Control','no-store'); res.sendFile(require('node:path').join(publicDir,'queue.html')); });
 const appHostname = (process.env.APP_HOSTNAME || '').trim().toLowerCase();
 const marketingHostname = (process.env.MARKETING_HOSTNAME || '').trim().toLowerCase();
 const appBaseUrl = (process.env.APP_BASE_URL || '').trim().replace(/\/$/, '');
