@@ -47,7 +47,7 @@ At the time of this read, `036_booking_deposit_refund_safety.sql` and `037_launc
 2. Restore it into an isolated database using `npm run db:restore:test`.
 3. Run `npm run db:migrate` against the restored copy, never against production during the dry run.
 4. Inspect the 036 deposit backfill preview/results. The source now limits deposit backfills to future `BOOKED`/`CONFIRMED` appointments; completed and past appointments are excluded.
-5. Verify the 037 legacy-policy trigger, shop-admin membership migration, and barber-limit column on the restored copy.
+5. Run `scripts/preview-migration-036.sh` against the restored copy before applying 036; review the proposed row counts and sample deposit values. Then verify the 037 legacy-policy trigger, shop/platform-admin membership migrations, and barber-limit column.
 6. Run `npm run test:postgres` and the documented booking/payment smoke tests against that isolated database.
 7. Record the backup checksum, restored DB identifier, migration output, test run and reviewer sign-off before scheduling production migration.
 
