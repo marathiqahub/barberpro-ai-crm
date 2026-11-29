@@ -127,7 +127,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
      const paymentStatus=String(payment.status||'').toLowerCase(),mappedPaymentStatus={captured:'CAPTURED',failed:'FAILED',refunded:'REFUNDED'}[paymentStatus];
      if(mappedPaymentStatus){
       await c.query(`INSERT INTO subscription_payments(shop_id,subscription_id,razorpay_payment_id,razorpay_invoice_id,amount_paise,status,failure_reason,paid_at,provider_payload)
-       VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $6='CAPTURED' THEN to_timestamp(NULLIF($9,'')::numeric) END,$8::jsonb)
+       VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $6::varchar='CAPTURED' THEN to_timestamp(NULLIF($9,'')::numeric) END,$8::jsonb)
        ON CONFLICT(razorpay_payment_id) DO UPDATE SET status=EXCLUDED.status,failure_reason=EXCLUDED.failure_reason,paid_at=COALESCE(EXCLUDED.paid_at,subscription_payments.paid_at),provider_payload=EXCLUDED.provider_payload`,
        [sub.shop_id,sub.id,payment.id,invoice.id||null,Math.max(0,Number(payment.amount||0)),mappedPaymentStatus,payment.error_description||null,JSON.stringify(payment),String(payment.created_at||'')]);
       if(mappedPaymentStatus==='FAILED'&&isFresh)await c.query("UPDATE shop_subscriptions SET last_payment_failed_at=NOW(),failure_count=failure_count+1,reminder_sent_at=NULL WHERE id=$1",[sub.id]);
@@ -137,7 +137,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
     if(invoice.id){
      const amt=Number(invoice.amount||payment.amount||0),number=String(invoice.invoice_number||('RZP-'+invoice.id));
      await c.query(`INSERT INTO subscription_invoices(shop_id,subscription_id,provider_invoice_id,invoice_number,amount_paise,status,paid_at,receipt_url,invoice_payload)
-      VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $6='PAID' THEN NOW() END,$7,$8::jsonb)
+      VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $6::varchar='PAID' THEN NOW() END,$7,$8::jsonb)
       ON CONFLICT(provider_invoice_id) DO UPDATE SET status=EXCLUDED.status,paid_at=EXCLUDED.paid_at,receipt_url=EXCLUDED.receipt_url`,
       [sub.shop_id,sub.id,invoice.id,number,amt,invoice.status==='paid'?'PAID':'ISSUED',invoice.short_url||null,JSON.stringify(invoice)]);
     }
@@ -172,14 +172,14 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
     if(payment?.id&&['captured','failed','refunded'].includes(paymentStatus)){
      const mapped={captured:'CAPTURED',failed:'FAILED',refunded:'REFUNDED'}[paymentStatus];
      await c.query(`INSERT INTO subscription_payments(shop_id,subscription_id,razorpay_payment_id,razorpay_invoice_id,amount_paise,status,failure_reason,paid_at,provider_payload)
-      VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $6='CAPTURED' THEN to_timestamp(NULLIF($8,'')::numeric) END,$9::jsonb)
+      VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $6::varchar='CAPTURED' THEN to_timestamp(NULLIF($8,'')::numeric) END,$9::jsonb)
       ON CONFLICT(razorpay_payment_id) DO UPDATE SET status=EXCLUDED.status,failure_reason=EXCLUDED.failure_reason,paid_at=COALESCE(EXCLUDED.paid_at,subscription_payments.paid_at),provider_payload=EXCLUDED.provider_payload`,
       [sub.shop_id,sub.id,payment.id,inv.id,Math.max(0,Number(payment.amount||inv.amount||0)),mapped,payment.error_description||null,String(payment.created_at||''),JSON.stringify(payment)]);
      paymentCount++;
     }
     const invoiceStatus=inv.status==='paid'?'PAID':['cancelled','expired'].includes(inv.status)?'VOID':'ISSUED';
     await c.query(`INSERT INTO subscription_invoices(shop_id,subscription_id,provider_invoice_id,invoice_number,amount_paise,status,paid_at,receipt_url,invoice_payload)
-     VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $6='PAID' THEN to_timestamp(NULLIF($7,'')::numeric) END,$8,$9::jsonb)
+     VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $6::varchar='PAID' THEN to_timestamp(NULLIF($7,'')::numeric) END,$8,$9::jsonb)
      ON CONFLICT(provider_invoice_id) DO UPDATE SET status=EXCLUDED.status,paid_at=COALESCE(EXCLUDED.paid_at,subscription_invoices.paid_at),receipt_url=COALESCE(EXCLUDED.receipt_url,subscription_invoices.receipt_url),invoice_payload=EXCLUDED.invoice_payload`,
      [sub.shop_id,sub.id,inv.id,String(inv.invoice_number||('RZP-'+inv.id)),Math.max(0,Number(inv.amount||0)),invoiceStatus,String(inv.paid_at||''),inv.short_url||null,JSON.stringify(inv)]);
     invoiceCount++;
