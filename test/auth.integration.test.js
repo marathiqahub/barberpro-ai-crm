@@ -559,7 +559,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(shopScopedAi.status, 403);
     const customerAiDenied = await request('/api/admin/ai/insights', {
       method: 'POST', token: bookingCustomer.body.user.email,
-      body: { from: bookingDate, to: bookingDate, question: 'Show me all business insights.' }
+      body: { from: bookingDate, to: bookingDate, shopId, question: 'Show me all business insights.' }
     });
     assert.equal(customerAiDenied.status, 403);
 
