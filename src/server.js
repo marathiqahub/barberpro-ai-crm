@@ -73,7 +73,7 @@ async function requireAnyShopAdmin(req,res,next) {
 // Shop-admin requests are checked before reaching any route module. Global
 // ADMIN role alone is never sufficient to read or mutate shop data.
 app.use('/api', (req,res,next) => {
-  const path=req.path;
+  const path=req.path.toLowerCase();
   let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
   if(!match && path==='/admin/ai/insights') {
     const shopId=Number(req.body?.shopId ?? req.query.shopId);
