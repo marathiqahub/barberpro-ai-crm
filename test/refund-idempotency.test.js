@@ -46,6 +46,17 @@ function createHarness(){
             const amount=refunds.filter(r=>r.payment_id===params[0]&&['PENDING','PROCESSED'].includes(r.status)).reduce((n,r)=>n+r.amount_paise,0);
             return {rowCount:1,rows:[{refunded:String(amount)}]};
           }
+          if(sql.startsWith('UPDATE payment_refunds SET provider_refund_id=')){
+            const row=refunds.find(r=>r.id===params[0]);
+            if(!row)return {rowCount:0,rows:[]};
+            row.provider_refund_id=params[1];row.status=params[2];row.provider_payload=JSON.parse(params[3]);
+            return {rowCount:1,rows:[{...row}]};
+          }
+          if(sql.startsWith('UPDATE payments p SET status=CASE')){
+            const rows=refunds.filter(r=>r.payment_id===params[0]&&r.status==='PROCESSED');
+            payment.status=rows.reduce((n,r)=>n+r.amount_paise,0)>=payment.amount_paise?'REFUNDED':'PARTIALLY_REFUNDED';
+            return {rowCount:1,rows:[]};
+          }
           if(sql.includes('INSERT INTO payment_refunds')){
             const row={id:nextId++,payment_id:params[0],amount_paise:params[1],status:'PENDING',reason:params[2],idempotency_key:params[3],provider_refund_id:null};
             refunds.push(row);return {rowCount:1,rows:[{...row}]};
