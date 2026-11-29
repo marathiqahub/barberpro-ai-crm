@@ -103,18 +103,31 @@ function createBookingRouter(pool, tokenService) {
     }
     const validTimezone = await pool.query('SELECT 1 FROM pg_timezone_names WHERE name = $1', [timezone]);
     if (!validTimezone.rowCount) return res.status(400).json({ error: 'timezone must be a valid IANA timezone.' });
+    const client = await pool.connect();
     try {
-      const result = await pool.query(
+      await client.query('BEGIN');
+      const result = await client.query(
         `INSERT INTO shops (name, slug, address, phone, timezone)
          VALUES ($1,$2,$3,$4,$5)
          RETURNING id, name, slug, address, phone, timezone, is_active`,
         [name.trim(), slug, address, phone, timezone]
       );
+      const shopId=result.rows[0].id;
+      await client.query(`INSERT INTO shop_admin_members(shop_id,user_id,role)
+        VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER',is_active=TRUE`,
+        [shopId,req.user.id]);
+      await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
+        VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER'`,
+        [shopId,req.user.id]);
+      await client.query('COMMIT');
       res.status(201).json({ shop: result.rows[0] });
     } catch (error) {
+      await client.query('ROLLBACK').catch(()=>{});
       if (error.code === '23505') return res.status(409).json({ error: 'Shop slug already exists.' });
       if (error.code === '22023') return res.status(400).json({ error: 'Invalid timezone.' });
       throw error;
+    } finally {
+      client.release();
     }
   }));
 
