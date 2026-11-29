@@ -31,11 +31,12 @@ Keep backup artifacts in encrypted, access-controlled storage outside the web se
 Run this checklist once per month and after major schema changes:
 1. Select the latest known-good backup and verify its SHA-256 checksum.
 2. Restore it into an isolated temporary PostgreSQL database; never use the production connection string as `RESTORE_DATABASE_URL`.
-3. Run `npm run db:migrate` against the isolated restored copy only if the drill is intended to validate pending migrations; preserve a pre-migration copy for comparison.
-4. Start a staging app against the restored database.
-5. Verify shop/admin membership, customer/barber login, upcoming appointments, queue, deposits, invoices and payment/refund references.
-6. Run `npm run test:postgres` and the release smoke tests.
-7. Record restore duration, backup age, restore target, operator, test result and any data-loss window.
-8. Delete the temporary restore only after evidence is saved.
+3. Run `scripts/preview-migration-036.sh` against the isolated restored copy and review the read-only backfill counts/sample rows before applying migration 036.
+4. Run `npm run db:migrate` against the isolated restored copy only if the drill is intended to validate pending migrations; preserve a pre-migration copy for comparison.
+5. Start a staging app against the restored database.
+6. Verify shop/admin membership, customer/barber login, upcoming appointments, queue, deposits, invoices and payment/refund references.
+7. Run `npm run test:postgres` and the release smoke tests.
+8. Record restore duration, backup age, restore target, operator, test result and any data-loss window.
+9. Delete the temporary restore only after evidence is saved.
 
 The current Render web and PostgreSQL resources are on the Free plan, and the reminder Cron is a paid Starter service in the Blueprint. No paid resource or plan is changed by this PR. Cost approval and a successful restore drill remain launch gates.
