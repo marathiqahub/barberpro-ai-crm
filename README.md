@@ -161,7 +161,7 @@ The browser application is served from `/`. Sign in with a CUSTOMER, BARBER or A
 
 Apply `db/migrations/004_create_payment_tables.sql` after migration 003. Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in the deployment secret manager. Register `https://YOUR_HOST/api/payments/webhook` with Razorpay for `payment.captured`, `payment.failed`, `refund.processed` and `refund.failed`. Checkout and webhook signatures are verified server-side; webhook event IDs are idempotent. Admin reconciliation is `GET /api/payments/reconciliation`; refunds use `POST /api/payments/:paymentId/refunds`. Never expose secret credentials to browsers. Checkout remains disabled until credentials are configured.
 
-Browser authentication is now cookie-based: access/refresh tokens are Secure in production, HttpOnly and SameSite=Lax; mutating requests require the CSRF token header. Clear any previously stored `bp_access` and `bp_refresh` localStorage values in existing browsers after rollout.
+Browser authentication is now cookie-based: access/refresh tokens are Secure in production, HttpOnly and SameSite=Lax; mutating requests require the CSRF token header. The workspace removes legacy `bp_access` and `bp_refresh` localStorage values on load; users with an old browser session must sign in again.
 
 ## Phase 5: AI receptionist and business intelligence
 
