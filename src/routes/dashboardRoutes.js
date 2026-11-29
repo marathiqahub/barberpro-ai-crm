@@ -84,7 +84,7 @@ function createDashboardRouter(pool, tokenService) {
        FROM shops sh LEFT JOIN shop_staff st ON st.shop_id = sh.id
        LEFT JOIN services sv ON sv.shop_id = sh.id
        WHERE sh.id IN (SELECT shop_id FROM shop_admin_members WHERE user_id=$1 AND is_active=TRUE)
-       GROUP BY sh.id ORDER BY sh.name`
+       GROUP BY sh.id ORDER BY sh.name`,[req.user.id]
     );
     res.json({ shops: result.rows });
   }));
