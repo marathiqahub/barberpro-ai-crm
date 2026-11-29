@@ -60,7 +60,6 @@ function createPaymentRouter(pool, tokenService) {
         purpose === 'BOOKING_DEPOSIT'
           ? Math.max(0,Number(found.rows[0].deposit_due_paise||0)-Number(found.rows[0].deposit_paid_paise||0))
           : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
-      if (purpose === 'BOOKING_DEPOSIT') await client.query('UPDATE appointments SET deposit_due_paise=$2 WHERE id=$1',[appointmentId,amountPaise]);
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
         await client.query('ROLLBACK'); return res.status(400).json({ error: 'Appointment amount must be at least INR 1.' });
       }
