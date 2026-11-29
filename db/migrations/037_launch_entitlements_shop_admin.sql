@@ -47,6 +47,26 @@ FROM shop_billing_members bm
 JOIN users u ON u.id=bm.user_id AND u.role='ADMIN'
 ON CONFLICT(shop_id,user_id) DO NOTHING;
 
+-- Reconcile existing legacy-form settings into the canonical policy row.
+-- The legacy admin form is the historical writer; its deposit and no-show
+-- values must win once so booking/checkout/no-show all use the same values.
+INSERT INTO shop_booking_policies
+  (shop_id,deposit_enabled,deposit_type,deposit_value,cancellation_notice_hours,
+   no_show_fee_paise,google_review_url,updated_by,updated_at)
+SELECT shop_id,deposits_enabled,deposit_type,
+       CASE WHEN deposit_type='PERCENT' THEN deposit_value::bigint*100 ELSE deposit_value::bigint END,
+       cancellation_window_hours,no_show_fee_paise,google_review_url,updated_by,NOW()
+FROM shop_appointment_policies
+ON CONFLICT(shop_id) DO UPDATE SET
+  deposit_enabled=EXCLUDED.deposit_enabled,
+  deposit_type=EXCLUDED.deposit_type,
+  deposit_value=EXCLUDED.deposit_value,
+  cancellation_notice_hours=EXCLUDED.cancellation_notice_hours,
+  no_show_fee_paise=EXCLUDED.no_show_fee_paise,
+  google_review_url=EXCLUDED.google_review_url,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=NOW();
+
 -- Legacy shop_appointment_policies writes are bridged to the one canonical
 -- policy row consumed by booking, checkout and no-show workflows.
 CREATE OR REPLACE FUNCTION sync_legacy_shop_appointment_policy()
