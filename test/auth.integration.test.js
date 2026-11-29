@@ -108,7 +108,11 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       const session = token ? sessions.get(token) : null;
       if (session) {
         headers.cookie = session.cookie;
-        if (route.endsWith('/refresh') || route.endsWith('/logout')) headers['x-csrf-token'] = session.csrf;
+        // Browser clients send the CSRF token with every cookie-authenticated
+        // state-changing request, not only refresh and logout.
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
+          headers['x-csrf-token'] = session.csrf;
+        }
       }
       const response = await fetch(`${baseUrl}${route}`, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body)
