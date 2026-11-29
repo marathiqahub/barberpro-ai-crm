@@ -1,7 +1,6 @@
 (()=>{'use strict';
-const token=()=>localStorage.getItem('bp_access')||'';
-const api=async(path,options={})=>{const r=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed');return d};
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const csrf=()=>decodeURIComponent((document.cookie.split('; ').find(x=>x.startsWith('bp_csrf='))||'').split('=').slice(1).join('=')||'');
+const api=async(path,opts={})=>{const method=(opts.method||'GET').toUpperCase(),headers={'Content-Type':'application/json',...(opts.headers||{})};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=csrf();const r=await fetch('/api'+path,{...opts,headers,credentials:'same-origin'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed');return d};const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=v=>'₹'+(Number(v||0)/100).toFixed(2);
 const notice=(root,msg)=>{const el=root.querySelector('[data-status]');if(el)el.textContent=msg};
 const selectedShop=()=>document.querySelector('#ops-shop')?.value||'';
@@ -116,9 +115,9 @@ async function mountCustomer(){
   serviceId:Number(f.get('serviceId')),requestedDate:f.get('requestedDate'),preferredStaffId:f.get('preferredStaffId')||null,
   preferredTimeStart:f.get('preferredTimeStart')||null,preferredTimeEnd:f.get('preferredTimeEnd')||null})});notice(panel,'You have joined the waitlist. We will contact you when a matching slot opens.');}catch(x){notice(panel,x.message)}};
  panel.querySelector('#bp-review-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const d=await api('/customer/appointments/'+f.get('appointmentId')+'/review',{method:'POST',body:JSON.stringify({rating:Number(f.get('rating')),comment:f.get('comment')})});notice(panel,d.route==='GOOGLE_REVIEW'?(d.googleReviewUrl?'Thanks for the rating. Please also share it on Google: '+d.googleReviewUrl:'Thanks for the rating. The shop has not configured its Google review link yet.'):'Thanks. Your feedback has been sent privately to the shop.');}catch(x){notice(panel,x.message)}};
- panel.querySelector('#bp-export').onclick=async()=>{try{const r=await fetch('/api/customer/data-export',{headers:{Authorization:'Bearer '+token()}});if(!r.ok)throw Error('Could not export customer data');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='barberpro-personal-data.json';a.click();URL.revokeObjectURL(url);notice(panel,'Your data export was prepared.');}catch(x){notice(panel,x.message)}};
+ panel.querySelector('#bp-export').onclick=async()=>{try{const r=await fetch('/api/customer/data-export',{credentials:'same-origin'});if(!r.ok)throw Error('Could not export customer data');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='barberpro-personal-data.json';a.click();URL.revokeObjectURL(url);notice(panel,'Your data export was prepared.');}catch(x){notice(panel,x.message)}};
  panel.querySelector('#bp-delete-request').onclick=async()=>{if(!confirm('Submit a request for BarberPro to review deletion of your personal data? Some records may need to be retained for legal, tax, payment or dispute obligations.'))return;try{await api('/customer/data-rights-requests',{method:'POST',body:JSON.stringify({type:'DELETE'})});notice(panel,'Deletion request submitted for review. This does not immediately erase records.');}catch(x){notice(panel,x.message)}};
 }
-function mount(){if(!token())return;mountAdmin().catch(()=>{});mountCustomer().catch(()=>{})}
+function mount(){mountAdmin().catch(()=>{});mountCustomer().catch(()=>{})}
 const root=document.getElementById('app');if(root){new MutationObserver(mount).observe(root,{childList:true,subtree:true});mount()}
 })();
