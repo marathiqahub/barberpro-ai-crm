@@ -302,7 +302,7 @@ function createOperatorRouter(pool) {
 
   router.post('/platform-admins', requireOperator, async (req,res,next) => {
     const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
-    if(!email||email.length>254||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))
+    if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       return res.status(400).json({error:'Provide a valid ADMIN email address.'});
     try{
       const user=await pool.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE",[email]);
