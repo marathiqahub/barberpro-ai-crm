@@ -295,6 +295,9 @@ function createOperatorRouter(pool) {
         await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
           VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER'`,
           [shopId,user.rows[0].id]);
+      } else {
+        await client.query("DELETE FROM shop_billing_members WHERE shop_id=$1 AND user_id=$2 AND role='SHOP_OWNER'",
+          [shopId,user.rows[0].id]);
       }
       await client.query('COMMIT');
       return res.status(200).json({assigned:true,shopId,userId:user.rows[0].id,role});
