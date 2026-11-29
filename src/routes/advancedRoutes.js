@@ -12,6 +12,24 @@ const {verifyRazorpayWebhook,normalizeSubscriptionWebhook}=require('../subscript
 
 function createAdvancedRouter(pool,tokenService){
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
+ const secureCookies=process.env.NODE_ENV==='production';
+ const sessionCookie={httpOnly:true,secure:secureCookies,sameSite:'lax',path:'/'};
+ const csrfCookie={httpOnly:false,secure:secureCookies,sameSite:'lax',path:'/'};
+ r.use((req,res,next)=>{
+  const original=res.json.bind(res);
+  res.json=data=>{
+   if(data?.tokens){
+    const pair=data.tokens;
+    res.cookie('bp_access',pair.accessToken,{...sessionCookie,maxAge:15*60*1000});
+    res.cookie('bp_refresh',pair.refreshToken,{...sessionCookie,maxAge:7*24*60*60*1000});
+    res.cookie('bp_csrf',crypto.randomBytes(24).toString('hex'),{...csrfCookie,maxAge:7*24*60*60*1000});
+    const {tokens,...safe}=data;
+    return original({...safe,authenticated:true});
+   }
+   return original(data);
+  };
+  next();
+ });
  const customer=[authenticate,requireRole('CUSTOMER')],barber=[authenticate,requireRole('BARBER')],admin=[authenticate,requireRole('ADMIN')];
  const wrap=fn=>(q,s,n)=>Promise.resolve(fn(q,s,n)).catch(n);
  const enrollmentLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many authenticator verification attempts. Try again later.'}});
