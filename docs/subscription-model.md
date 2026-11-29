@@ -28,7 +28,7 @@ Captured/failed subscription payments are persisted in `subscription_payments`; 
 Failed renewals are persisted and the existing reminder Cron command now also runs `scripts/deliver-subscription-notices.js`. It requires `RESEND_API_KEY` and `MAIL_FROM`, and sends to shop billing contacts. A notice is marked sent only after all configured billing contacts have been notified.
 
 ## Server-side feature enforcement
-Advanced feature routes enforce entitlements in the API using the current active/trial subscription. Shops without any subscription row retain legacy access during rollout; shops with an expired/cancelled subscription do not receive gated features. Do not create subscriptions for existing shops until the commercial billing cutover is approved.
+Advanced feature routes fail closed: only a current ACTIVE subscription or unexpired TRIALING subscription can grant a feature, and its JSON flag must be exactly true. Shops with no subscription, expired/cancelled subscriptions, missing plans or missing flags receive no premium entitlements. The core booking, reminder, deposit and queue workflow remains available. Plan creation requires an explicit per-shop barber limit (1–500); existing plans with no configured limit cannot add barbers until the limit is set. Shop administrators also need an explicit shop_admin_members row; ADMIN alone is not sufficient.
 
 ## Browser session security
 The workspace now uses Secure (production), HttpOnly, SameSite=Lax access and refresh cookies. Mutating authenticated requests require the readable CSRF cookie value in `X-CSRF-Token`. Browser JavaScript does not receive bearer or refresh tokens. Non-browser API clients may continue using Authorization Bearer tokens. Always use HTTPS outside local development.
