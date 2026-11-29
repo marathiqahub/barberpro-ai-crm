@@ -58,8 +58,11 @@ function createHarness(){
   };
   const oldFetch=global.fetch;
   global.fetch=async(url,options)=>{
-    providerCalls++;
-    return {ok:true,json:async()=>({id:'rfnd_test_'+providerCalls,status:'processed'})};
+    if(String(url).startsWith('https://api.razorpay.com/v1')){
+      providerCalls++;
+      return {ok:true,json:async()=>({id:'rfnd_test_'+providerCalls,status:'processed'})};
+    }
+    return oldFetch(url,options);
   };
   process.env.RAZORPAY_KEY_ID='test_key';
   process.env.RAZORPAY_KEY_SECRET='test_secret';
