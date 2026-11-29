@@ -141,10 +141,12 @@ function createRetentionRouter(pool, tokens) {
       AND a.starts_at >= (NOW() AT TIME ZONE sh.timezone)::date AT TIME ZONE sh.timezone
       AND a.status IN('IN_PROGRESS','READY_TO_BILL','CONFIRMED','BOOKED')
       ORDER BY CASE a.status WHEN 'IN_PROGRESS' THEN 0 WHEN 'READY_TO_BILL' THEN 1 ELSE 2 END,a.starts_at LIMIT 12`,[shop]);
-    const serving=x.rows.filter(x=>['IN_PROGRESS','READY_TO_BILL'].includes(x.status)).slice(0,3);
-    const next=x.rows.filter(x=>!['IN_PROGRESS','READY_TO_BILL'].includes(x.status)).slice(0,6);
-    s.set('Cache-Control','no-store');s.json({nowServing:serving.map(x=>({ticket:'#'+x.id,service:x.service_name,barber:x.barber_name,status:x.status})),
-      nextUp:next.map(x=>({ticket:'#'+x.id,service:x.service_name,barber:x.barber_name,startsAt:x.starts_at}))});
+    // Public ticket numbers are scoped to this live display, never database IDs.
+    const queue=x.rows.map((row,index)=>({...row,publicTicket:'#'+(index+1)}));
+    const serving=queue.filter(x=>['IN_PROGRESS','READY_TO_BILL'].includes(x.status)).slice(0,3);
+    const next=queue.filter(x=>!['IN_PROGRESS','READY_TO_BILL'].includes(x.status)).slice(0,6);
+    s.set('Cache-Control','no-store');s.json({nowServing:serving.map(x=>({ticket:x.publicTicket,service:x.service_name,barber:x.barber_name,status:x.status})),
+      nextUp:next.map(x=>({ticket:x.publicTicket,service:x.service_name,barber:x.barber_name,startsAt:x.starts_at}))});
   }));
 
   r.get('/customer/shops/:shopId/preferences',...customer,wrap(async(q,s)=>{
