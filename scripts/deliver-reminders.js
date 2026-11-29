@@ -5,6 +5,10 @@ const {deliver}=require('../src/messaging/delivery');
 const {offerWaitlistEntry}=require('../src/routes/retentionRoutes');
 const {queueRebookingNudges}=require('../src/messaging/rebooking');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:2});
+async function expireSubscriptionTrials(){
+ const out=await pool.query("UPDATE shop_subscriptions SET status='EXPIRED',updated_at=NOW() WHERE status='TRIALING' AND trial_ends_at<=NOW() RETURNING id");
+ return out.rowCount;
+}
 async function purgeExpiredReferencePhotos(){ await pool.query('DELETE FROM shop_appointment_reference_photos WHERE retention_until<=NOW()'); }
 async function purgeExpiredWhatsAppConversations(){
  await pool.query(`DELETE FROM shop_whatsapp_conversation_messages m USING shop_whatsapp_conversations c WHERE m.conversation_id=c.id AND c.status<>'HUMAN' AND m.expires_at<=NOW()`);
