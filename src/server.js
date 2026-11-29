@@ -25,6 +25,7 @@ const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
+const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
 const { isValidShopId } = require('./utils/validation');
@@ -58,6 +59,7 @@ app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody
 
 const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
 const requireShopAdmin = createShopAdminMiddleware(pool);
+const requirePlatformAdmin = createPlatformAdminMiddleware(pool);
 async function requireAnyShopAdmin(req,res,next) {
   try {
     if(req.user?.role!=='ADMIN')return next();
@@ -111,6 +113,15 @@ app.use('/api', (req,res,next) => {
       if(req.user?.role!=='ADMIN')return next();
       return requireShopAdmin(req,res,next);
     });
+  }
+  const platformOnly =
+    (path==='/shops' && req.method==='POST') ||
+    (path==='/admin/subscription-plans' && req.method==='POST') ||
+    (/^\\/admin\\/subscription-plans\\/[1-9]\\d+$/.test(path) && req.method==='PATCH') ||
+    (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
+    (path==='/marketing/leads' && req.method==='GET');
+  if(platformOnly){
+    return authenticateShopAdmin(req,res,()=>requirePlatformAdmin(req,res,next));
   }
   const anyShopAdminRoutes=new Set([
     '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
