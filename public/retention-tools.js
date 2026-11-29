@@ -1,7 +1,7 @@
 (()=>{'use strict';
 const $=s=>document.querySelector(s);
 const csrf=()=>decodeURIComponent((document.cookie.split('; ').find(x=>x.startsWith('bp_csrf='))||'').split('=').slice(1).join('=')||'');
-const api=async(path,opts={})=>{const method=(opts.method||'GET').toUpperCase(),headers={'Content-Type':'application/json',...(opts.headers||{})};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=csrf();const r=await fetch('/api'+path,{...opts,headers,credentials:'same-origin'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed');return d};const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=async(path,opts={})=>{const method=(opts.method||'GET').toUpperCase(),headers={'Content-Type':'application/json',...(opts.headers||{})},mutating=!['GET','HEAD','OPTIONS'].includes(method);if(mutating)headers['X-CSRF-Token']=csrf();let r=await fetch('/api'+path,{...opts,headers,credentials:'same-origin'});let d=await r.json().catch(()=>({}));if(r.status===401&&path!=='/auth/refresh'&&csrf()){const rr=await fetch('/api/auth/refresh',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf()},credentials:'same-origin',body:'{}'});if(rr.ok){if(mutating)headers['X-CSRF-Token']=csrf();r=await fetch('/api'+path,{...opts,headers,credentials:'same-origin'});d=await r.json().catch(()=>({}));}}if(!r.ok)throw Error(d.error||'Request failed');return d};const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const note=(s,t,bad)=>{if(s){s.textContent=t;s.style.color=bad?'#dc2626':'#15803d'}};
 async function customerTools(){
  const book=$('#book');if(!book||$('#bp-customer-tools'))return;
