@@ -339,16 +339,16 @@ function createAdvancedRouter(pool,tokenService){
 
  // SaaS subscription catalogue, trials, Razorpay checkout and cancellation.
  r.get('/subscription-plans',authenticate,wrap(async(q,s)=>{
-  const out=await pool.query('SELECT id,code,name,billing_period,amount_paise,feature_entitlements FROM barberpro_subscription_plans WHERE is_active=TRUE ORDER BY amount_paise');
+  const out=await pool.query('SELECT id,code,name,billing_period,amount_paise,max_barbers,feature_entitlements FROM barberpro_subscription_plans WHERE is_active=TRUE ORDER BY amount_paise');
   s.json({plans:out.rows});
  }));
  r.post('/admin/subscription-plans',...admin,wrap(async(q,s)=>{
-  const b=q.body||{},code=String(b.code||'').toLowerCase(),name=String(b.name||'').trim(),period=b.billingPeriod,amount=Number(b.amountPaise),features=b.featureEntitlements||{};
+  const b=q.body||{},code=String(b.code||'').toLowerCase(),name=String(b.name||'').trim(),period=b.billingPeriod,amount=Number(b.amountPaise),maxBarbers=Number(b.maxBarbers),features=b.featureEntitlements||{};
   if(!features||typeof features!=='object'||Array.isArray(features)||Object.values(features).some(value=>typeof value!=='boolean'))return s.status(400).json({error:'featureEntitlements must be a JSON object of boolean feature flags.'});
-  if(!/^[a-z0-9_-]{2,40}$/.test(code)||!name||name.length>120||!['MONTHLY','YEARLY'].includes(period)||!Number.isSafeInteger(amount)||amount<100)return s.status(400).json({error:'Provide plan code, name, MONTHLY/YEARLY period and amountPaise.'});
+  if(!/^[a-z0-9_-]{2,40}$/.test(code)||!name||name.length>120||!['MONTHLY','YEARLY'].includes(period)||!Number.isSafeInteger(amount)||amount<100||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500)return s.status(400).json({error:'Provide plan code, name, MONTHLY/YEARLY period, amountPaise and maxBarbers (1–500).'});
   if((await pool.query('SELECT 1 FROM barberpro_subscription_plans WHERE code=$1',[code])).rowCount)return s.status(409).json({error:'A plan with this code already exists.'});
   const plan=await razorpay('/plans','POST',{period:period==='MONTHLY'?'monthly':'yearly',interval:1,item:{name,amount,currency:'INR',description:'BarberPro '+name}});
-  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,feature_entitlements) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING *`,[code,name,period,amount,plan.id,JSON.stringify(features)]);
+  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,max_barbers,feature_entitlements) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,[code,name,period,amount,plan.id,maxBarbers,JSON.stringify(features)]);
   s.status(201).json({plan:saved.rows[0]});
  }));
  r.post('/admin/shops/:shopId/subscription/trial',...admin,wrap(async(q,s)=>{
