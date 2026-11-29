@@ -35,7 +35,7 @@ The public pricing page currently advertises Solo (1 barber), Shop (up to 5), an
 
 ## Shop administrator scope
 
-A user with the global `ADMIN` role is not automatically an administrator of every shop. Shop management requires an active `shop_admin_members` row for the requested shop. Bootstrap/provisioning creates explicit owner memberships. Existing accounts can be assigned using the operator-secret-only `POST /api/operator/admin-memberships` endpoint after the owner has mapped each administrator to the correct shop.
+A user with the global `ADMIN` role is not automatically an administrator of every shop. Shop management requires an active `shop_admin_members` row for the requested shop. Bootstrap/provisioning creates explicit owner memberships. Existing accounts can be assigned using the operator-secret-only `POST /api/operator/admin-memberships` endpoint after the owner has mapped each administrator to the correct shop. Platform-wide actions (plan administration, creating shops, platform leads and trial maintenance) additionally require `platform_admin_members`; assign that separately using the operator-secret-only `POST /api/operator/platform-admins` endpoint.
 
 Billing endpoints separately require a `shop_billing_members` record. A global ADMIN role alone does not bypass billing membership checks.
 
