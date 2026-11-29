@@ -571,7 +571,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(aiNoShop.status, 400);
     const aiWithoutSubscription = await request('/api/admin/ai/insights', {
       method: 'POST', token: emailA,
-      body: { from: bookingDate, to: bookingDate, shopId, question: 'What should the owner improve next week?' }
+      body: { from: bookingDate, to: bookingDate, shopId: secondShopId, question: 'What should the owner improve next week?' }
     });
     assert.equal(aiWithoutSubscription.status, 403);
     const aiInsights = await request('/api/admin/ai/insights', {
@@ -583,9 +583,10 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.match(aiInsights.body.analysis.summary, /Bookings and captured revenue/);
     const shopScopedAi = await request('/api/admin/ai/insights', {
       method: 'POST', token: emailA,
-      body: { from: bookingDate, to: bookingDate, shopId: secondShopId, question: 'How is this shop performing?' }
+      body: { from: bookingDate, to: bookingDate, shopId, question: 'How is this shop performing?' }
     });
-    assert.equal(shopScopedAi.status, 403);
+    assert.equal(shopScopedAi.status, 200);
+    assert.equal(shopScopedAi.body.scope, 'one selected shop');
     const customerAiDenied = await request('/api/admin/ai/insights', {
       method: 'POST', token: bookingCustomer.body.user.email,
       body: { from: bookingDate, to: bookingDate, shopId, question: 'Show me all business insights.' }
