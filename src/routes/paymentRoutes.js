@@ -212,6 +212,7 @@ function createPaymentRouter(pool, tokenService) {
     const client = await pool.connect();
     let reservation;
     let providerPaymentId;
+    let lockedPaymentPurpose;
     try {
       await client.query('BEGIN');
       const locked = await client.query(
@@ -223,6 +224,7 @@ function createPaymentRouter(pool, tokenService) {
         return res.status(404).json({ error: 'Captured payment not found.' });
       }
       providerPaymentId = locked.rows[0].provider_payment_id;
+      lockedPaymentPurpose = locked.rows[0].payment_purpose;
       const existing = await client.query(
         'SELECT * FROM payment_refunds WHERE payment_id=$1 AND idempotency_key=$2',
         [paymentId,idempotencyKey]
@@ -281,6 +283,21 @@ function createPaymentRouter(pool, tokenService) {
            ELSE 'PARTIALLY_REFUNDED' END, updated_at=NOW()
          WHERE p.id=$1 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')`,
         [paymentId]);
+      if (reservation && lockedPaymentPurpose === 'BOOKING_DEPOSIT') {
+        await pool.query(
+          `UPDATE appointments a SET deposit_paid_paise=(
+             SELECT COALESCE(SUM(GREATEST(p.amount_paise-COALESCE((
+               SELECT SUM(r.amount_paise) FROM payment_refunds r
+               WHERE r.payment_id=p.id AND r.status='PROCESSED'
+             ),0),0)),0)
+             FROM payments p
+             WHERE p.appointment_id=a.id AND p.payment_purpose='BOOKING_DEPOSIT'
+               AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED')
+           ),updated_at=NOW()
+           WHERE a.id=(SELECT appointment_id FROM payments WHERE id=$1)`,
+          [paymentId]
+        );
+      }
     }
     res.status(201).json({ refund: saved.rows[0], duplicate: false });
   }));
