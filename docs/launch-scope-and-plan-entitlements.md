@@ -21,6 +21,7 @@ The following server-side feature keys are explicit opt-ins. Missing subscriptio
 - `ACCOUNTING_EXPORT`
 - `CUSTOMER_IMPORT`
 - `MESSAGING_LOCALIZATION`
+- `AI_INSIGHTS`
 
 The feature entitlement API returns an empty entitlement object and `subscriptionActive:false` when no current paid subscription or unexpired trial exists. There is no legacy no-subscription bypass.
 
