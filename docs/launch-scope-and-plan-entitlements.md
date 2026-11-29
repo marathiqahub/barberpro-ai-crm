@@ -29,7 +29,7 @@ The feature entitlement API returns an empty entitlement object and `subscriptio
 
 `barberpro_subscription_plans.max_barbers` is the per-shop active barber limit. Plan creation now requires a value from 1 to 500; plan edits can update it. An active plan with a missing limit is treated as unconfigured and cannot add another barber.
 
-A shop without an active subscription receives one core barber seat so an owner can start with a single-chair workflow. Once a subscription is active, its configured `max_barbers` value applies. The server checks capacity under a shop-row lock before inserting a staff membership.
+A shop without an active subscription receives one core barber seat so an owner can start with a single-chair workflow. Once a subscription is active, its configured `max_barbers` value applies. The server checks capacity under a shop-row lock before inserting a staff membership. Starting a paid/trial subscription also verifies that the current active barber count fits the selected plan; plan-limit changes are serialized against staff additions and cannot lower a live plan below the subscribed shops' current active staff count.
 
 The public pricing page currently advertises Solo (1 barber), Shop (up to 5), and Growth (up to 10). Configure those values explicitly in the plan records before selling those tiers. Enterprise capacity must be set explicitly during plan setup; it is not assumed to be unlimited.
 
