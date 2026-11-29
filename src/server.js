@@ -83,7 +83,7 @@ app.use('/api', (req,res,next) => {
     if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required to manage front-desk users.'});
     match=[null,String(shopId)];
   }
-  const staffRouteMatch=path.match(/^\\/staff\\/([1-9]\\d+)\\//);
+  const staffRouteMatch=path.match(/^\/staff\/([1-9]\d+)\//);
   if(!match&&staffRouteMatch&&['GET','POST','PUT','PATCH','DELETE'].includes(req.method)){
     return pool.query('SELECT shop_id FROM shop_staff WHERE id=$1 AND is_active=TRUE',[Number(staffRouteMatch[1])])
       .then(result=>{
