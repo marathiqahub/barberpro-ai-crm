@@ -20,7 +20,6 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   return data;
  }
  async function canBill(user,shopId) {
-  if(user.role==='ADMIN')return true;
   const q=await pool.query("SELECT 1 FROM shop_billing_members WHERE shop_id=$1 AND user_id=$2 AND role IN('SHOP_OWNER','BILLING_ADMIN')",[shopId,user.id]);
   return q.rowCount>0;
  }
@@ -91,9 +90,8 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   const sub=await pool.query(`SELECT p.feature_entitlements FROM shop_subscriptions ss JOIN barberpro_subscription_plans p ON p.id=ss.plan_id
    WHERE ss.shop_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW())) OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
    ORDER BY ss.created_at DESC LIMIT 1`,[shopId]);
-  if(sub.rowCount)return s.json({entitlements:sub.rows[0].feature_entitlements});
-  const any=await pool.query('SELECT 1 FROM shop_subscriptions WHERE shop_id=$1',[shopId]);
-  s.json({entitlements:{},legacyAccess:!any.rowCount});
+  if(sub.rowCount)return s.json({entitlements:sub.rows[0].feature_entitlements||{},subscriptionActive:true});
+  s.json({entitlements:{},subscriptionActive:false});
  }));
  r.post('/subscriptions/webhook',(q,s,next)=>{
   try{
