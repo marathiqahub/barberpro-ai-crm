@@ -102,8 +102,8 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(ready, true, `API did not become ready. Output: ${serverOutput}`);
 
     const sessions = new Map();
-    async function request(route, { method = 'GET', body, token, csrf = true } = {}) {
-      const headers = {};
+    async function request(route, { method = 'GET', body, token, csrf = true, headers: extraHeaders = {} } = {}) {
+      const headers = { ...extraHeaders };
       if (body !== undefined) headers['content-type'] = 'application/json';
       const session = token ? sessions.get(token) : null;
       if (session) {
@@ -507,7 +507,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
 
     // A processed refund updates both refund ledger and payment reconciliation.
     const refund = await request(`/api/payments/${capturedRow.id}/refunds`, {
-      method: 'POST', token: emailA, body: { reason: 'Integration test refund' }
+      method: 'POST', token: emailA, headers: { 'Idempotency-Key': 'integration-refund-' + suffix }, body: { reason: 'Integration test refund' }
     });
     assert.equal(refund.status, 201);
     const afterRefund = await request('/api/payments/reconciliation', { token: emailA });
