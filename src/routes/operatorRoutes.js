@@ -35,6 +35,7 @@ function createOperatorRouter(pool) {
     try {
       client = await pool.connect();
       await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('barberpro:operator:bootstrap'))");
 
       const admins = await client.query("SELECT id FROM users WHERE role = 'ADMIN' LIMIT 1 FOR UPDATE");
       if (admins.rowCount) {
@@ -42,10 +43,35 @@ function createOperatorRouter(pool) {
         return res.status(409).json({ error: 'Initial administrator is already provisioned.' });
       }
 
+      const input = req.body || {};
+      const clean = value => typeof value === 'string' ? value.trim() : '';
+      const admin = input.admin || {};
+      const barberInput = input.barber || {};
+      const shopInput = input.shop || {};
       const definitions = [
-        { name: 'Vasundhara Kadam', email: 'testvasu@gmail.com', role: 'ADMIN' },
-        { name: 'Kimaya Kadam', email: 'testkimaya@gmail.com', role: 'BARBER' }
+        { name: clean(admin.name), email: clean(admin.email).toLowerCase(), role: 'ADMIN' },
+        { name: clean(barberInput.name), email: clean(barberInput.email).toLowerCase(), role: 'BARBER' }
       ];
+      const shop = {
+        name: clean(shopInput.name),
+        slug: clean(shopInput.slug).toLowerCase(),
+        address: clean(shopInput.address),
+        timezone: clean(shopInput.timezone) || 'Asia/Kolkata'
+      };
+      const validEmail = value => value.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value);
+      if (definitions.some(item => !item.name || item.name.length > 120 || !validEmail(item.email)) ||
+          definitions[0].email === definitions[1].email ||
+          !shop.name || shop.name.length > 160 ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(shop.slug) ||
+          shop.address.length > 500 || shop.timezone.length > 80) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Provide admin {name,email}, barber {name,email}, and shop {name,slug,address,timezone}. Use unique valid emails and a URL-safe shop slug.' });
+      }
+      const validTimezone = await client.query('SELECT 1 FROM pg_timezone_names WHERE name=$1',[shop.timezone]);
+      if (!validTimezone.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Shop timezone must be a valid IANA timezone.' });
+      }
       const emails = definitions.map((item) => item.email);
       const existing = await client.query('SELECT email FROM users WHERE email = ANY($1::text[])', [emails]);
       if (existing.rowCount) {
@@ -68,8 +94,9 @@ function createOperatorRouter(pool) {
 
       const shopResult = await client.query(
         `INSERT INTO shops (name, slug, address, timezone)
-         VALUES ('Aai Ekveera', 'aai-ekveera', 'Hiwara, Maharashtra, India', 'Asia/Kolkata')
-         RETURNING id, name, slug, address, timezone`
+         VALUES ($1,$2,NULLIF($3,''),$4)
+         RETURNING id, name, slug, address, timezone`,
+        [shop.name, shop.slug, shop.address, shop.timezone]
       );
       const barber = created.find((user) => user.role === 'BARBER');
       await client.query(
