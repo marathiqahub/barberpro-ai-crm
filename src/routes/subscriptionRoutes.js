@@ -29,12 +29,23 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   canBill(req.user,shopId).then(allowed=>{if(!allowed)return res.status(403).json({error:'Billing access is limited to your own shop.'});req.shopId=shopId;next();}).catch(next);
  }
  r.post('/admin/subscription-plans',...admin,wrap(async(q,s)=>{
-  const {code,name,billingPeriod,amountPaise,featureEntitlements={}}=q.body||{};
-  if(!/^[a-z0-9-]{2,40}$/.test(code||'')||typeof name!=='string'||!name.trim()||!['MONTHLY','YEARLY'].includes(billingPeriod)||!Number.isSafeInteger(amountPaise)||amountPaise<100||!featureEntitlements||typeof featureEntitlements!=='object'||Array.isArray(featureEntitlements)||Object.values(featureEntitlements).some(v=>typeof v!=='boolean'))return s.status(400).json({error:'Invalid plan details.'});
+  const {code,name,billingPeriod,amountPaise,maxBarbers,featureEntitlements={}}=q.body||{};
+  if(!/^[a-z0-9-]{2,40}$/.test(code||'')||typeof name!=='string'||!name.trim()||!['MONTHLY','YEARLY'].includes(billingPeriod)||!Number.isSafeInteger(amountPaise)||amountPaise<100||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500||!featureEntitlements||typeof featureEntitlements!=='object'||Array.isArray(featureEntitlements)||Object.values(featureEntitlements).some(v=>typeof v!=='boolean'))return s.status(400).json({error:'Invalid plan details.'});
   const remote=await provider('/plans','POST',{period:billingPeriod==='MONTHLY'?'monthly':'yearly',interval:1,item:{name:name.trim(),amount:amountPaise,currency:'INR'},notes:{code}});
-  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,feature_entitlements)
-   VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING *`,[code,name.trim(),billingPeriod,amountPaise,remote.id,JSON.stringify(featureEntitlements)]);
+  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,max_barbers,feature_entitlements)
+   VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,[code,name.trim(),billingPeriod,amountPaise,remote.id,maxBarbers,JSON.stringify(featureEntitlements)]);
   s.status(201).json({plan:saved.rows[0]});
+ }));
+ r.patch('/admin/subscription-plans/:planId',...admin,wrap(async(q,s)=>{
+  const planId=validId(q.params.planId),maxBarbers=q.body?.maxBarbers,features=q.body?.featureEntitlements;
+  if(!planId||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500||
+    (features!==undefined&&(!features||typeof features!=='object'||Array.isArray(features)||Object.values(features).some(v=>typeof v!=='boolean'))))
+    return s.status(400).json({error:'Provide maxBarbers from 1 to 500 and optional boolean feature entitlements.'});
+  const out=await pool.query(`UPDATE barberpro_subscription_plans SET max_barbers=$2,
+    feature_entitlements=COALESCE($3::jsonb,feature_entitlements),updated_at=NOW()
+    WHERE id=$1 RETURNING *`,[planId,maxBarbers,features===undefined?null:JSON.stringify(features)]);
+  if(!out.rowCount)return s.status(404).json({error:'Subscription plan not found.'});
+  s.json({plan:out.rows[0]});
  }));
  r.post('/shops/:shopId/subscription/trial',...signed,billing,wrap(async(q,s)=>{
   const planId=validId(q.body?.planId);if(!planId)return s.status(400).json({error:'Valid planId is required.'});
