@@ -1,7 +1,6 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { createAuthMiddleware } = require('../auth/middleware');
-const { calculateDepositPaise } = require('../booking/deposit');
 
 function createPaymentRouter(pool, tokenService) {
   const router = express.Router();
@@ -39,9 +38,8 @@ function createPaymentRouter(pool, tokenService) {
     try {
       await client.query('BEGIN');
       const found = await client.query(
-        `SELECT a.id,a.customer_id,a.status,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,sv.price,
-          bp.deposit_enabled,bp.deposit_type,bp.deposit_value
-         FROM appointments a JOIN services sv ON sv.id=a.service_id LEFT JOIN shop_booking_policies bp ON bp.shop_id=a.shop_id
+        `SELECT a.id,a.customer_id,a.status,a.deposit_due_paise,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,sv.price
+         FROM appointments a JOIN services sv ON sv.id=a.service_id
          WHERE a.id=$1 AND a.customer_id=$2 FOR UPDATE OF a`, [appointmentId, req.user.id]);
       if (!found.rowCount || (!['BOOKED','CONFIRMED','COMPLETED'].includes(found.rows[0].status) && !(found.rows[0].status==='NO_SHOW' && req.body?.paymentPurpose==='NO_SHOW_FEE'))) {
         await client.query('ROLLBACK'); return res.status(404).json({ error: 'Payable appointment not found.' });
@@ -58,13 +56,10 @@ function createPaymentRouter(pool, tokenService) {
         return res.json({ payment: existing.rows[0], keyId, order: existing.rows[0].provider_payload?.order || null });
       }
       const serviceAmountPaise = Math.round(Number(found.rows[0].price) * 100);
-      const policyDeposit = calculateDepositPaise(found.rows[0].price, {
-        deposit_enabled: found.rows[0].deposit_enabled,
-        deposit_type: found.rows[0].deposit_type,
-        deposit_value: found.rows[0].deposit_value
-      });
       const amountPaise = purpose === 'NO_SHOW_FEE' ? Number(found.rows[0].no_show_fee_due_paise) :
-        purpose === 'BOOKING_DEPOSIT' ? policyDeposit : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
+        purpose === 'BOOKING_DEPOSIT'
+          ? Math.max(0,Number(found.rows[0].deposit_due_paise||0)-Number(found.rows[0].deposit_paid_paise||0))
+          : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
       if (purpose === 'BOOKING_DEPOSIT') await client.query('UPDATE appointments SET deposit_due_paise=$2 WHERE id=$1',[appointmentId,amountPaise]);
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
         await client.query('ROLLBACK'); return res.status(400).json({ error: 'Appointment amount must be at least INR 1.' });
