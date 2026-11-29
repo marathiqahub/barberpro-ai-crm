@@ -267,6 +267,45 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(staffResponse.status, 201);
     const staffId = staffResponse.body.staff.id;
 
+    const secondBarberEmail = `second-barber-${suffix}@example.test`;
+    const secondBarberRegistration = await request('/api/auth/register', {
+      method: 'POST', body: { name: 'Second Integration Barber', email: secondBarberEmail, password }
+    });
+    assert.equal(secondBarberRegistration.status,201);
+    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[secondBarberRegistration.body.user.id]);
+    const noPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:secondBarberRegistration.body.user.id,displayName:'Second Barber'}
+    });
+    assert.equal(noPlanOverLimit.status,409);
+
+    const aiPlan = await pool.query(
+      `INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,max_barbers,feature_entitlements)
+       VALUES($1,'AI and two barber plan','MONTHLY',99900,2,'{"AI_INSIGHTS":true}'::jsonb) RETURNING id`,
+      ['ai-'+suffix.slice(0,28)]
+    );
+    await pool.query(
+      `INSERT INTO shop_subscriptions(shop_id,plan_id,status,current_end)
+       VALUES($1,$2,'ACTIVE',NOW()+INTERVAL '30 days')`,
+      [shopId,aiPlan.rows[0].id]
+    );
+    const withinPlanLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:secondBarberRegistration.body.user.id,displayName:'Second Barber'}
+    });
+    assert.equal(withinPlanLimit.status,201);
+    const thirdBarberEmail = `third-barber-${suffix}@example.test`;
+    const thirdBarberRegistration = await request('/api/auth/register',{
+      method:'POST',body:{name:'Third Integration Barber',email:thirdBarberEmail,password}
+    });
+    assert.equal(thirdBarberRegistration.status,201);
+    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[thirdBarberRegistration.body.user.id]);
+    const paidPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:thirdBarberRegistration.body.user.id,displayName:'Third Barber'}
+    });
+    assert.equal(paidPlanOverLimit.status,409);
+
     // A single barber can serve a second shop through a separate membership.
     const secondShopResponse = await request('/api/shops', {
       method: 'POST', token: emailA,
@@ -535,16 +574,6 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       body: { from: bookingDate, to: bookingDate, shopId, question: 'What should the owner improve next week?' }
     });
     assert.equal(aiWithoutSubscription.status, 403);
-    const aiPlan = await pool.query(
-      `INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,max_barbers,feature_entitlements)
-       VALUES($1,'AI integration plan','MONTHLY',49900,1,'{"AI_INSIGHTS":true}'::jsonb) RETURNING id`,
-      ['ai-'+suffix.slice(0,28)]
-    );
-    await pool.query(
-      `INSERT INTO shop_subscriptions(shop_id,plan_id,status,current_end)
-       VALUES($1,$2,'ACTIVE',NOW()+INTERVAL '30 days')`,
-      [shopId,aiPlan.rows[0].id]
-    );
     const aiInsights = await request('/api/admin/ai/insights', {
       method: 'POST', token: emailA,
       body: { from: bookingDate, to: bookingDate, shopId, question: 'What should the owner improve next week?' }
