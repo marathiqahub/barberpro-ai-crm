@@ -3,7 +3,7 @@
 Subscriptions are per shop/outlet. Plan prices are INR paise and feature entitlements are boolean JSON flags.
 
 ## Platform plan administration
-Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_SUBSCRIPTION_WEBHOOK_SECRET` on the server. A platform ADMIN creates plans through `POST /api/admin/subscription-plans`. The API creates the Razorpay plan and persists its provider ID.
+Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_SUBSCRIPTION_WEBHOOK_SECRET` on the server. A platform administrator (an ADMIN user with an active `platform_admin_members` row) creates plans through `POST /api/admin/subscription-plans`. Use the operator-secret-only `POST /api/operator/platform-admins` endpoint to assign this separate platform role. The API creates the Razorpay plan and persists its provider ID.
 
 The Admin workspace provides plan creation, trial start, paid checkout-link creation, current subscription status and cancellation controls. A shop receives paid access only after the verified Razorpay webhook confirms activation; creating a checkout link does not grant access.
 
