@@ -22,9 +22,4 @@ h2{margin:0 0 18px;font-size:1.2rem;color:#c9a227}.ticket{display:flex;justify-c
 <div class="grid"><section class="panel"><h2>NOW SERVING</h2><div id="serving" class="empty">Loading queue…</div></section>
 <section class="panel"><h2>NEXT UP</h2><div id="next" class="empty">Loading queue…</div></section></div>
 <p id="status" aria-live="polite">Refreshing every 5 seconds</p></main>
-<script>
-(()=>{'use strict';const shopId=location.pathname.split('/').filter(Boolean).pop();const serving=document.getElementById('serving'),next=document.getElementById('next'),status=document.getElementById('status');
-const node=(parent,item)=>{const row=document.createElement('div');row.className='ticket';const left=document.createElement('div');const n=document.createElement('div');n.className='number';n.textContent=item.ticket;const svc=document.createElement('div');svc.className='service';svc.textContent=item.service||'Appointment';const barber=document.createElement('div');barber.className='muted';barber.textContent=item.barber||'';left.append(n,svc,barber);row.append(left);parent.append(row)};
-async function refresh(){try{const response=await fetch('/api/public/shops/'+encodeURIComponent(shopId)+'/queue',{cache:'no-store'});if(!response.ok)throw Error('Queue is not available');const data=await response.json();serving.replaceChildren();next.replaceChildren();(data.nowServing||[]).forEach(x=>node(serving,x));(data.nextUp||[]).forEach(x=>node(next,x));if(!serving.children.length)serving.textContent='No appointment is being served right now.';if(!next.children.length)next.textContent='No customers are waiting.';status.textContent='Last updated '+new Date().toLocaleTimeString()}catch(e){status.textContent=e.message}}
-refresh();setInterval(refresh,5000)})();
-</script></body></html>
+<script src="/queue.js" defer></script></body></html>
