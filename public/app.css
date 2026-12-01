@@ -68,3 +68,16 @@ body:has(.customer-shell){background:#f7f3f5!important;color:#241b24!important}
  .customer-step{display:none}
  .customer-shell .panel{padding:17px}
 }
+
+/* Admin workspace: collapsible panels keep the most-used overview visible and reduce long-page scrolling. */
+.admin-panel-details{border-radius:12px}
+.admin-panel-details>summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-size:17px;font-weight:800;color:#e8f0e8;padding:4px 2px}
+.admin-panel-details>summary::-webkit-details-marker{display:none}
+.admin-panel-details>summary:after{content:'+';margin-left:auto;color:#c4e3a5;font-size:22px;line-height:1}
+.admin-panel-details[open]>summary:after{content:'−'}
+.admin-panel-content{padding-top:18px}
+.admin-subsection{margin:18px 0;padding:14px;border:1px solid #ffffff18;border-radius:12px;background:#111a14}
+.admin-subsection>summary{cursor:pointer;font-weight:750;color:#c4e3a5;padding:4px}
+.admin-subsection[open]>summary{margin-bottom:14px}
+#bp-import-result{white-space:pre-line;line-height:1.55;margin-top:12px;color:#d9e6d9}
+@media(max-width:650px){.admin-panel-details>summary{font-size:15px}.admin-panel-content{padding-top:14px}}
