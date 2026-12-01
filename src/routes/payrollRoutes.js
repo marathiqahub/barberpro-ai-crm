@@ -49,6 +49,16 @@ function createPayrollRouter(pool,tokens){
   if(!out.rowCount)return s.status(409).json({error:'Draft payroll run not found.'});s.json({payrollRun:out.rows[0]});
  }));
  r.post('/admin/shops/:shopId/payroll-runs/:runId/mark-paid',...admin,wrap(async(q,s)=>{const shop=id(q.params.shopId),run=id(q.params.runId);const out=await pool.query("UPDATE shop_payroll_runs SET status='PAID',paid_at=NOW() WHERE id=$2 AND shop_id=$1 AND status='APPROVED' RETURNING *",[shop,run]);if(!out.rowCount)return s.status(409).json({error:'Approved payroll run not found.'});s.json({payrollRun:out.rows[0],message:'Marked paid for record keeping. No bank transfer was initiated.'})}));
+ r.get('/barber/payslips',authenticate,requireRole('BARBER'),wrap(async(q,s)=>{
+  const out=await pool.query(`SELECT p.id,p.shop_id,sh.name shop_name,p.staff_id,st.display_name,p.employment_type,
+   p.basic_gross_paise,p.commission_paise,p.tips_paise,p.pf_employee_paise,p.esi_employee_paise,
+   p.professional_tax_paise,p.tds_paise,p.other_deductions_paise,p.employer_pf_paise,p.employer_esi_paise,
+   p.gross_paise,p.deductions_paise,p.net_paise,p.calculation,r.period_start,r.period_end,r.status payroll_status
+   FROM shop_payslips p JOIN shop_payroll_runs r ON r.id=p.payroll_run_id
+   JOIN shops sh ON sh.id=p.shop_id JOIN shop_staff st ON st.id=p.staff_id
+   WHERE st.user_id=$1 AND st.is_active=TRUE ORDER BY r.period_start DESC,p.id DESC LIMIT 100`,[q.user.id]);
+  s.set('Cache-Control','private, no-store').json({payslips:out.rows});
+ }));
  return r;
 }
 module.exports={createPayrollRouter};

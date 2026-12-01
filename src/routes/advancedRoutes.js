@@ -49,6 +49,20 @@ function createAdvancedRouter(pool,tokenService){
  async function barberStaff(user,staffId){const q=await pool.query('SELECT id,shop_id,display_name FROM shop_staff WHERE id=$1 AND user_id=$2 AND is_active=TRUE',[staffId,user.id]);return q.rows[0]||null;}
  async function razorpay(path,method,body){const key=process.env.RAZORPAY_KEY_ID,secret=process.env.RAZORPAY_KEY_SECRET;if(!key||!secret)throw Object.assign(new Error('Razorpay credentials are not configured.'),{status:503});const response=await fetch('https://api.razorpay.com/v1'+path,{method,headers:{Authorization:'Basic '+Buffer.from(key+':'+secret).toString('base64'),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const data=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(new Error(data.error?.description||'Razorpay request failed.'),{status:502});return data;}
 
+ // India mobile verification uses Twilio Verify; unverified replacement numbers are never stored.
+ const normalizeIndiaPhone=value=>{const digits=String(value||'').replace(/\D/g,'');const national=digits.startsWith('91')&&digits.length===12?digits.slice(2):digits;return /^[6-9]\d{9}$/.test(national)?'+91'+national:null;};
+ const phoneSendLimiter=rateLimit({windowMs:10*60*1000,limit:3,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many verification codes requested. Try again in 10 minutes.'}});
+ const phoneCheckLimiter=rateLimit({windowMs:10*60*1000,limit:8,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many verification attempts. Try again later.'}});
+ async function twilioVerify(path,params){
+  const sid=process.env.TWILIO_ACCOUNT_SID,token=process.env.TWILIO_AUTH_TOKEN,service=process.env.TWILIO_VERIFY_SERVICE_SID;
+  if(!sid||!token||!service)throw Object.assign(new Error('Phone verification is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE_SID in Render.'),{status:503});
+  const response=await fetch('https://verify.twilio.com/v2/Services/'+encodeURIComponent(service)+path,{method:'POST',headers:{Authorization:'Basic '+Buffer.from(sid+':'+token).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params)});
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(new Error(data.message||'SMS verification provider request failed.'),{status:response.status===429?429:502});return data;
+ }
+ r.get('/customer/profile',...customer,wrap(async(q,s)=>{const out=await pool.query("SELECT id,name,email,phone,phone_verified_at FROM users WHERE id=$1 AND role='CUSTOMER' AND is_active=TRUE",[q.user.id]);if(!out.rowCount)return s.sendStatus(404);s.set('Cache-Control','no-store').json({profile:out.rows[0]});}));
+ r.post('/customer/profile/phone/verification/start',...customer,phoneSendLimiter,wrap(async(q,s)=>{const phone=normalizeIndiaPhone(q.body?.phone);if(!phone)return s.status(400).json({error:'Enter a valid 10-digit Indian mobile number beginning with 6, 7, 8 or 9.'});const result=await twilioVerify('/Verifications',{To:phone,Channel:'sms'});s.status(202).json({status:result.status||'pending',phone,message:'Verification code sent.'});}));
+ r.post('/customer/profile/phone/verification/check',...customer,phoneCheckLimiter,wrap(async(q,s)=>{const phone=normalizeIndiaPhone(q.body?.phone),code=String(q.body?.code||'').trim();if(!phone||!/^\d{4,10}$/.test(code))return s.status(400).json({error:'Enter a valid Indian mobile number and the SMS verification code.'});const result=await twilioVerify('/VerificationCheck',{To:phone,Code:code});if(result.status!=='approved')return s.status(400).json({error:'The verification code is invalid or expired.'});const updated=await pool.query("UPDATE users SET phone=$2,phone_verified_at=NOW(),updated_at=NOW() WHERE id=$1 AND role='CUSTOMER' AND is_active=TRUE RETURNING id,phone,phone_verified_at",[q.user.id,phone]);if(!updated.rowCount)return s.sendStatus(404);s.json({verified:true,profile:updated.rows[0]});}));
+
  // Customer-selected locale is persisted on the account and used as the messaging fallback.
  r.get('/customer/preferences',...customer,wrap(async(q,s)=>{const out=await pool.query('SELECT preferred_locale FROM users WHERE id=$1',[q.user.id]);s.json({preferredLocale:out.rows[0]?.preferred_locale||'en'});}));
  r.put('/customer/preferences',...customer,wrap(async(q,s)=>{const locale=q.body?.preferredLocale;if(!['en','hi','mr'].includes(locale))return s.status(400).json({error:'preferredLocale must be en, hi or mr.'});await pool.query('UPDATE users SET preferred_locale=$2,updated_at=NOW() WHERE id=$1',[q.user.id,locale]);s.json({preferredLocale:locale});}));
@@ -298,6 +312,7 @@ function createAdvancedRouter(pool,tokenService){
   if(!['ADMIN','BARBER'].includes(q.user.role))return s.sendStatus(403);
   const existing=await pool.query('SELECT enabled FROM user_totp WHERE user_id=$1',[q.user.id]);
   if(existing.rows[0]?.enabled)return s.status(409).json({error:'Authenticator is already enabled. Disable it with a current code before rotating the secret.'});
+  if(!process.env.TOTP_ENCRYPTION_KEY||Buffer.byteLength(process.env.TOTP_ENCRYPTION_KEY)<32)return s.status(503).json({error:'Authenticator setup is unavailable. Configure TOTP_ENCRYPTION_KEY (at least 32 characters) in the Render web service, then retry.'});
   const secret=generateSecret(),encrypted=encryptSecret(secret),enrollmentToken=crypto.randomBytes(32).toString('base64url');
   await pool.query(`INSERT INTO user_totp(user_id,pending_secret_encrypted,enrollment_token_hash,enrollment_expires_at,updated_at)
    VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes',NOW())
