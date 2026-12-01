@@ -146,6 +146,7 @@ function createCrmRouter(pool, tokenService) {
     if(campaign.channel==='EMAIL'&&(!process.env.RESEND_API_KEY||!process.env.MAIL_FROM))return res.status(503).json({error:'Email delivery is not configured. Set RESEND_API_KEY and MAIL_FROM on the BarberPro web service.'});
     if(campaign.channel==='SMS'&&(!process.env.TWILIO_ACCOUNT_SID||!process.env.TWILIO_AUTH_TOKEN||!process.env.TWILIO_SMS_FROM))return res.status(503).json({error:'SMS delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_SMS_FROM on the BarberPro web service.'});
     if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!campaign.provider_template_name)return res.status(400).json({error:'For India domestic SMS, enter the approved DLT template ID in the campaign before sending.'});
+    if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!process.env.TWILIO_DLT_PE_ID)return res.status(503).json({error:'India domestic SMS is missing TWILIO_DLT_PE_ID. Configure the registered DLT principal entity ID in Render before sending.'});
     const claimed=await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NOW(),updated_at=NOW() WHERE id=$1 AND shop_id=$2 AND sent_at IS NULL AND sending_at IS NULL RETURNING id',[campaignId,shopId]);
     if(!claimed.rowCount)return res.status(409).json({error:'This campaign is already being sent or has already been sent.'});
     const recipients=await pool.query(`SELECT u.id,u.email,u.phone
