@@ -145,6 +145,7 @@ function createCrmRouter(pool, tokenService) {
     if(campaign.sent_at)return res.status(409).json({error:'This campaign has already been sent. Create a new campaign for another send.'});
     if(campaign.channel==='EMAIL'&&(!process.env.RESEND_API_KEY||!process.env.MAIL_FROM))return res.status(503).json({error:'Email delivery is not configured. Set RESEND_API_KEY and MAIL_FROM on the BarberPro web service.'});
     if(campaign.channel==='SMS'&&(!process.env.TWILIO_ACCOUNT_SID||!process.env.TWILIO_AUTH_TOKEN||!process.env.TWILIO_SMS_FROM))return res.status(503).json({error:'SMS delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_SMS_FROM on the BarberPro web service.'});
+    if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!campaign.provider_template_name)return res.status(400).json({error:'For India domestic SMS, enter the approved DLT template ID in the campaign before sending.'});
     const recipients=await pool.query(`SELECT u.id,u.email,u.phone
       FROM shop_customer_profiles p JOIN users u ON u.id=p.customer_id
       WHERE p.shop_id=$1 AND ((($2='EMAIL' AND p.marketing_email_consent=TRUE AND u.email IS NOT NULL) OR ($2='SMS' AND p.marketing_sms_consent=TRUE AND u.phone IS NOT NULL)))
