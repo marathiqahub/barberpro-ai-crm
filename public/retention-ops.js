@@ -9,7 +9,7 @@ async function mountAdmin(){
  if(!source||!shell||document.getElementById('bp-retention-admin'))return;
  const panel=document.createElement('section');panel.className='panel';panel.id='bp-retention-admin';
  panel.innerHTML=`<h2>Bookings, retention &amp; customer protection</h2>
- <p class="muted">Configure deposits, cancellation policy, review requests, retail pricing and customer data requests. WhatsApp/SMS delivery still requires approved provider templates and consent.</p>
+ <p class="muted">Configure deposits, cancellation policy and review requests. WhatsApp/SMS delivery still requires approved provider templates and consent.</p>
  <div class="rowform"><label>Shop<select id="bp-retention-shop"></select></label><button type="button" id="bp-retention-refresh" class="primary">Refresh</button><a id="bp-queue-link" target="_blank" rel="noopener">Open live queue screen</a></div>
  <h3>Deposit and no-show policy</h3><form id="bp-policy" class="rowform">
  <label><input type="checkbox" name="depositEnabled"> Require booking deposit</label>
@@ -21,10 +21,6 @@ async function mountAdmin(){
  <label>Google review URL<input name="googleReviewUrl" type="url" placeholder="https://g.page/r/..."></label>
  <label>Cancellation policy text<textarea name="policyText" rows="2" maxlength="2000"></textarea></label>
  <button class="primary">Save booking policy</button></form>
- <h3>Waitlist</h3><div id="bp-waitlist" class="list"></div>
- <h3>Failed reminders</h3><div id="bp-failed-reminders" class="list"></div><h3>Clients due for rebooking</h3><div id="bp-rebooking" class="list"></div>
- <h3>Retail products and stock</h3><div id="bp-retail" class="list"></div>
- <h3>Customer consent history</h3><div id="bp-consents" class="list"></div><h3>Customer data requests</h3><div id="bp-rights" class="list"></div>
  <p class="muted" data-status role="status"></p>`;
  source.closest('.panel')?.after(panel);if(!panel.isConnected)shell.append(panel);
  const shop=document.getElementById('bp-retention-shop');
@@ -43,19 +39,7 @@ async function mountAdmin(){
    f.depositEnabled.checked=!!p.policy.deposit_enabled;f.depositType.value=p.policy.deposit_type||'FIXED';f.depositValue.value=(Number(p.policy.deposit_value||0)/100).toFixed(2);f.depositValue.max=p.policy.deposit_type==='PERCENT'?'100':'';
    f.cancellationNoticeHours.value=p.policy.cancellation_notice_hours??24;f.noShowFee.value=(Number(p.policy.no_show_fee_paise||0)/100).toFixed(2);
    f.reviewRequestsEnabled.checked=!!p.policy.review_requests_enabled;f.googleReviewUrl.value=p.policy.google_review_url||'';f.policyText.value=p.policy.policy_text||'';
-   const [w,d,r,products,consents,failed]=await Promise.all([
-    api('/admin/shops/'+id+'/waitlist'),api('/admin/shops/'+id+'/rebooking-due'),
-    api('/admin/shops/'+id+'/data-rights-requests'),api('/admin/shops/'+id+'/inventory/retail-products'),api('/admin/shops/'+id+'/consent-events'),api('/admin/shops/'+id+'/reminders/failed')
-   ]);
-   panel.querySelector('#bp-waitlist').innerHTML=w.entries.map(x=>'<div class="item"><div><strong>'+esc(x.customer_name)+' · '+esc(x.service_name)+'</strong><small>'+esc(x.requested_date)+' · '+esc(x.status)+' · '+esc(x.preferred_barber||'Any barber')+'</small></div></div>').join('')||'<div class="empty">No active waitlist entries.</div>';
-   panel.querySelector('#bp-failed-reminders').innerHTML=failed.reminders.map(x=>'<div class="item"><div><strong>'+esc(x.customer_name)+' · '+esc(x.template_key)+'</strong><small>'+esc(x.channel)+' · '+esc(x.error_code||'DELIVERY_FAILED')+' · attempts '+esc(x.attempt_count)+'</small></div><button data-retry-reminder="'+x.id+'">Retry</button></div>').join('')||'<div class="empty">No failed reminders.</div>';
-   panel.querySelectorAll('[data-retry-reminder]').forEach(b=>b.onclick=async()=>{try{await api('/admin/shops/'+id+'/reminders/'+b.dataset.retryReminder+'/retry',{method:'POST',body:'{}'});notice(panel,'Reminder requeued.');await loadAdmin()}catch(x){notice(panel,x.message)}});
-   panel.querySelector('#bp-rebooking').innerHTML=d.customers.map(x=>'<div class="item"><div><strong>'+esc(x.name)+'</strong><small>Last visit '+esc(String(x.last_visit).slice(0,10))+' · interval '+esc(x.preferred_interval_days)+' days · due '+esc(String(x.due_at).slice(0,10))+'</small></div></div>').join('')||'<div class="empty">No customers are due for rebooking.</div>';
-   panel.querySelector('#bp-retail').innerHTML=products.products.map(x=>'<form class="item bp-retail-price" data-id="'+x.id+'"><div><strong>'+esc(x.name)+' · '+esc(x.sku)+'</strong><small>Stock '+esc(x.quantity)+' '+esc(x.unit)+(x.low_stock?' · LOW STOCK':'')+'</small></div><label>Retail price ₹<input name="price" type="number" min="0" step=".01" value="'+(Number(x.retail_price_paise)/100).toFixed(2)+'"></label><button>Save price</button></form>').join('')||'<div class="empty">No stock items yet.</div>';
-   panel.querySelectorAll('.bp-retail-price').forEach(form=>form.onsubmit=async e=>{e.preventDefault();try{await api('/admin/shops/'+id+'/inventory/items/'+form.dataset.id+'/retail-price',{method:'PUT',body:JSON.stringify({retailPricePaise:Math.round(Number(form.price.value)*100)})});notice(panel,'Retail price saved.');await loadAdmin()}catch(x){notice(panel,x.message)}});
-   panel.querySelector('#bp-consents').innerHTML=consents.events.map(x=>'<div class="item"><div><strong>'+esc(x.customer_name)+' · '+esc(x.purpose)+(x.channel?' · '+esc(x.channel):'')+'</strong><small>'+(x.consent?'Granted':'Revoked')+' · '+esc(x.notice_version||'')+' · '+esc(String(x.recorded_at).slice(0,19))+'</small></div></div>').join('')||'<div class="empty">No consent events recorded.</div>';
-   panel.querySelector('#bp-rights').innerHTML=r.requests.map(x=>'<div class="item"><div><strong>'+esc(x.request_type)+' · '+esc(x.customer_name)+'</strong><small>'+esc(x.email)+' · '+esc(x.status)+' · '+esc(String(x.requested_at).slice(0,10))+'</small></div><div class="actions">'+(x.status==='REQUESTED'||x.status==='IN_REVIEW'?'<button data-rights="'+x.id+'" data-status="IN_REVIEW">Review</button><button data-rights="'+x.id+'" data-status="COMPLETED">Complete</button><button data-rights="'+x.id+'" data-status="REJECTED">Reject</button>':'')+'</div></div>').join('')||'<div class="empty">No customer data requests.</div>';
-   panel.querySelectorAll('[data-rights]').forEach(b=>b.onclick=async()=>{const note=prompt('Resolution note (required for audit):','Reviewed by shop administrator');if(note===null)return;try{await api('/admin/data-rights-requests/'+b.dataset.rights,{method:'PATCH',body:JSON.stringify({status:b.dataset.status,resolutionNote:note})});notice(panel,'Request status updated. No customer data was automatically deleted.');await loadAdmin()}catch(x){notice(panel,x.message)}});
+
   }catch(x){notice(panel,x.message)}
  }
  await loadAdmin();
