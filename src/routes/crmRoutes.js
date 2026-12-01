@@ -1,6 +1,7 @@
 const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared } = require('../crm/rules');
+const { deliver } = require('../messaging/delivery');
 
 function createCrmRouter(pool, tokenService) {
   const router = express.Router();
@@ -121,16 +122,70 @@ function createCrmRouter(pool, tokenService) {
   router.post('/admin/shops/:shopId/campaigns', ...admin, asyncRoute(async(req,res)=>{
     const shopId=id(req.params.shopId),b=req.body||{};
     const name=typeof b.name==='string'?b.name.trim():'',message=typeof b.message==='string'?b.message.trim():'';
-    const channel=b.channel,audience=b.audience||'ALL_CONSENTED',subject=typeof b.subject==='string'?b.subject.trim():null;
+    const channel=b.channel,audience=b.audience||'ALL_CONSENTED',subject=typeof b.subject==='string'?b.subject.trim():null,providerTemplateName=typeof b.providerTemplateName==='string'?b.providerTemplateName.trim():null;
     if(!shopId||!name||name.length>160||!message||message.length>2000||
        !campaignCanBePrepared(channel,subject,message,audience))
       return res.status(400).json({error:'Provide a valid campaign name, channel, email subject when applicable, message and audience.'});
     if(!await activeShop(shopId))return res.status(404).json({error:'Active shop not found.'});
     const result=await pool.query(
-      `INSERT INTO shop_marketing_campaigns(shop_id,name,channel,subject,message,audience,created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [shopId,name,channel,subject,message,audience,req.user.id]);
+      `INSERT INTO shop_marketing_campaigns(shop_id,name,channel,subject,message,audience,provider_template_name,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [shopId,name,channel,subject,message,audience,providerTemplateName||null,req.user.id]);
     res.status(201).json({campaign:result.rows[0]});
+  }));
+
+  // Explicit, admin-triggered campaign delivery. Each recipient is recorded once to prevent duplicate sends.
+  router.post('/admin/shops/:shopId/campaigns/:campaignId/send', ...admin, asyncRoute(async(req,res)=>{
+    const shopId=id(req.params.shopId),campaignId=id(req.params.campaignId);
+    if(!shopId||!campaignId)return res.status(400).json({error:'Select a valid shop and campaign.'});
+    const found=await pool.query('SELECT * FROM shop_marketing_campaigns WHERE id=$1 AND shop_id=$2',[campaignId,shopId]);
+    if(!found.rowCount)return res.status(404).json({error:'Campaign not found for this shop.'});
+    const campaign=found.rows[0];
+    if(campaign.status!=='READY')return res.status(409).json({error:'Mark this campaign as Ready before sending.'});
+    if(campaign.sent_at)return res.status(409).json({error:'This campaign has already been sent. Create a new campaign for another send.'});
+    if(campaign.channel==='EMAIL'&&(!process.env.RESEND_API_KEY||!process.env.MAIL_FROM))return res.status(503).json({error:'Email delivery is not configured. Set RESEND_API_KEY and MAIL_FROM on the BarberPro web service.'});
+    if(campaign.channel==='SMS'&&(!process.env.TWILIO_ACCOUNT_SID||!process.env.TWILIO_AUTH_TOKEN||!process.env.TWILIO_SMS_FROM))return res.status(503).json({error:'SMS delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_SMS_FROM on the BarberPro web service.'});
+    if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!campaign.provider_template_name)return res.status(400).json({error:'For India domestic SMS, enter the approved DLT template ID in the campaign before sending.'});
+    if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!process.env.TWILIO_DLT_PE_ID)return res.status(503).json({error:'India domestic SMS is missing TWILIO_DLT_PE_ID. Configure the registered DLT principal entity ID in Render before sending.'});
+    const claimed=await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NOW(),updated_at=NOW() WHERE id=$1 AND shop_id=$2 AND sent_at IS NULL AND sending_at IS NULL RETURNING id',[campaignId,shopId]);
+    if(!claimed.rowCount)return res.status(409).json({error:'This campaign is already being sent or has already been sent.'});
+    const recipients=await pool.query(`SELECT u.id,u.email,u.phone
+      FROM shop_customer_profiles p JOIN users u ON u.id=p.customer_id
+      WHERE p.shop_id=$1 AND ((($2='EMAIL' AND p.marketing_email_consent=TRUE AND u.email IS NOT NULL) OR ($2='SMS' AND p.marketing_sms_consent=TRUE AND u.phone IS NOT NULL)))
+       AND ($3<>'NO_VISIT_30_DAYS' OR NOT EXISTS(SELECT 1 FROM appointments a WHERE a.shop_id=p.shop_id AND a.customer_id=p.customer_id AND a.status='COMPLETED' AND a.starts_at>=NOW()-INTERVAL '30 days'))
+       AND ($3<>'LOYALTY_MEMBERS' OR EXISTS(SELECT 1 FROM shop_loyalty_accounts la WHERE la.shop_id=p.shop_id AND la.customer_id=p.customer_id AND la.balance_points>0))
+      ORDER BY u.id LIMIT 5000`,[shopId,campaign.channel,campaign.audience]);
+    if(!recipients.rowCount){await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NULL,updated_at=NOW() WHERE id=$1 AND shop_id=$2',[campaignId,shopId]);return res.status(409).json({error:'No customers match this audience with valid contact details and active marketing consent.'});}
+    const destinationFor=x=>campaign.channel==='EMAIL'?x.email:x.phone;
+    for(const recipient of recipients.rows){
+      await pool.query(`INSERT INTO shop_marketing_campaign_deliveries(campaign_id,shop_id,customer_id,destination,status)
+        VALUES($1,$2,$3,$4,'PENDING') ON CONFLICT(campaign_id,customer_id) DO NOTHING`,
+        [campaignId,shopId,recipient.id,destinationFor(recipient)]);
+    }
+    const pending=await pool.query(`SELECT id,customer_id,destination FROM shop_marketing_campaign_deliveries
+      WHERE campaign_id=$1 AND status='PENDING' ORDER BY id`,[campaignId]);
+    let sent=0,failed=0;
+    for(const row of pending.rows){
+      try{
+        const result=await deliver(campaign.channel,row.destination,
+          {subject:campaign.subject||undefined,body:campaign.message},
+          process.env,global.fetch,
+          {from:campaign.channel==='EMAIL'?process.env.MAIL_FROM:process.env.TWILIO_SMS_FROM,
+           templateName:campaign.channel==='SMS'?campaign.provider_template_name||undefined:undefined});
+        await pool.query(`UPDATE shop_marketing_campaign_deliveries SET status='SENT',provider=$2,provider_reference=$3,attempted_at=NOW(),updated_at=NOW() WHERE id=$1`,
+          [row.id,result?.provider||null,result?.reference||null]);
+        sent++;
+      }catch(error){
+        await pool.query(`UPDATE shop_marketing_campaign_deliveries SET status='FAILED',error_message=$2,attempted_at=NOW(),updated_at=NOW() WHERE id=$1`,
+          [row.id,String(error.message||'Delivery failed').slice(0,500)]);
+        failed++;
+      }
+    }
+    const counts=await pool.query(`SELECT COUNT(*) FILTER(WHERE status='SENT')::int sent,COUNT(*) FILTER(WHERE status='FAILED')::int failed
+      FROM shop_marketing_campaign_deliveries WHERE campaign_id=$1`,[campaignId]);
+    await pool.query('UPDATE shop_marketing_campaigns SET sent_at=NOW(),sending_at=NULL,updated_at=NOW() WHERE id=$1 AND shop_id=$2',[campaignId,shopId]);
+    res.json({campaignId,total:recipients.rowCount,sent:counts.rows[0].sent,failed:counts.rows[0].failed,deliveryPerformed:true,
+      message:'Campaign send finished. Failed deliveries are listed in the campaign result and were not automatically retried.'});
   }));
 
   router.patch('/admin/shops/:shopId/campaigns/:campaignId', ...admin, asyncRoute(async(req,res)=>{

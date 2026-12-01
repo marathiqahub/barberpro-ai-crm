@@ -72,13 +72,13 @@ function createAdvancedRouter(pool,tokenService){
   const appointmentId=id(q.params.appointmentId),start=new Date(q.body?.startsAt);
   if(!appointmentId||!q.body?.startsAt||!Number.isFinite(start.getTime())||start<=new Date())return s.status(400).json({error:'Provide a valid future startsAt timestamp.'});
   const c=await pool.connect();try{await c.query('BEGIN');
-   const found=await c.query(`SELECT a.*,sv.duration_minutes,sv.cleanup_minutes,sh.timezone,COALESCE(p.free_reschedule_before_hours,4) free_hours
+   const found=await c.query(`SELECT a.*,sv.duration_minutes,sv.cleanup_minutes,sh.timezone,COALESCE(p.free_reschedule_before_hours,4) free_hours,COALESCE(p.free_reschedule_enabled,TRUE) free_enabled
     FROM appointments a JOIN services sv ON sv.id=a.service_id JOIN shops sh ON sh.id=a.shop_id
     LEFT JOIN shop_reschedule_policies p ON p.shop_id=a.shop_id
     WHERE a.id=$1 AND a.customer_id=$2 FOR UPDATE OF a`,[appointmentId,q.user.id]);
    if(!found.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Appointment not found.'});}
    const a=found.rows[0];if(!['BOOKED','CONFIRMED'].includes(a.status)){await c.query('ROLLBACK');return s.status(409).json({error:'Only booked or confirmed appointments can be rescheduled.'});}
-   if(new Date(a.starts_at)<=new Date(Date.now()+Number(a.free_hours)*3600000)){await c.query('ROLLBACK');return s.status(409).json({error:'Free rescheduling is available only before the shop cutoff window.',freeRescheduleBeforeHours:Number(a.free_hours)});}
+   if(a.free_enabled&&new Date(a.starts_at)<=new Date(Date.now()+Number(a.free_hours)*3600000)){await c.query('ROLLBACK');return s.status(409).json({error:'Free rescheduling is available only before the shop cutoff window.',freeRescheduleBeforeHours:Number(a.free_hours)});}
    const newEnd=new Date(start.getTime()+Number(a.duration_minutes)*60000),bufferEnd=new Date(newEnd.getTime()+Number(a.cleanup_minutes)*60000);
    const work=await c.query(`SELECT COALESCE(o.is_working_day,wh.is_active) active,
       COALESCE(o.opens_at,wh.opens_at) opens_at,COALESCE(o.closes_at,wh.closes_at) closes_at
@@ -472,12 +472,17 @@ function createAdvancedRouter(pool,tokenService){
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }));
  // Admin policy and localized provider templates; a locale fallback is used until its template is approved.
+ r.get('/admin/shops/:shopId/reschedule-policy',...admin,wrap(async(q,s)=>{
+  const shopId=id(q.params.shopId);if(!shopId)return s.status(400).json({error:'Invalid shop id.'});
+  const out=await pool.query('SELECT shop_id,free_reschedule_enabled,free_reschedule_before_hours FROM shop_reschedule_policies WHERE shop_id=$1',[shopId]);
+  s.json({policy:out.rows[0]||{shop_id:shopId,free_reschedule_enabled:true,free_reschedule_before_hours:4}});
+ }));
  r.put('/admin/shops/:shopId/reschedule-policy',...admin,wrap(async(q,s)=>{
-  const shopId=id(q.params.shopId),hours=Number(q.body?.freeRescheduleBeforeHours);
-  if(!shopId||!Number.isInteger(hours)||hours<0||hours>720)return s.status(400).json({error:'freeRescheduleBeforeHours must be an integer from 0 to 720.'});
-  const out=await pool.query(`INSERT INTO shop_reschedule_policies(shop_id,free_reschedule_before_hours,updated_by)
-   VALUES($1,$2,$3) ON CONFLICT(shop_id) DO UPDATE SET free_reschedule_before_hours=EXCLUDED.free_reschedule_before_hours,updated_by=EXCLUDED.updated_by,updated_at=NOW()
-   RETURNING shop_id,free_reschedule_before_hours`,[shopId,hours,q.user.id]);s.json({policy:out.rows[0]});
+  const shopId=id(q.params.shopId),hours=Number(q.body?.freeRescheduleBeforeHours),enabled=q.body?.enabled===undefined?true:q.body.enabled;
+  if(!shopId||!Number.isInteger(hours)||hours<0||hours>720||typeof enabled!=='boolean')return s.status(400).json({error:'Provide enabled and a cutoff from 0 to 720 hours.'});
+  const out=await pool.query(`INSERT INTO shop_reschedule_policies(shop_id,free_reschedule_enabled,free_reschedule_before_hours,updated_by)
+   VALUES($1,$2,$3,$4) ON CONFLICT(shop_id) DO UPDATE SET free_reschedule_enabled=EXCLUDED.free_reschedule_enabled,free_reschedule_before_hours=EXCLUDED.free_reschedule_before_hours,updated_by=EXCLUDED.updated_by,updated_at=NOW()
+   RETURNING shop_id,free_reschedule_enabled,free_reschedule_before_hours`,[shopId,enabled,hours,q.user.id]);s.json({policy:out.rows[0]});
  }));
  r.put('/admin/shops/:shopId/message-templates/:templateKey/translations/:locale',...admin,wrap(async(q,s)=>{
   const shopId=id(q.params.shopId),locale=q.params.locale,key=String(q.params.templateKey||''),b=q.body||{};
