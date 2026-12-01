@@ -110,6 +110,7 @@ function createAuthController(pool, authConfig) {
         return res.status(401).json({ error: 'Invalid email or password.' });
       }
       if (['ADMIN','BARBER'].includes(user.role) && process.env.TOTP_REQUIRED_FOR_PRIVILEGED==='true' && !user.totp_enabled) {
+        if(!process.env.TOTP_ENCRYPTION_KEY||Buffer.byteLength(process.env.TOTP_ENCRYPTION_KEY)<32)return res.status(503).json({error:'Privileged sign-in setup is unavailable. Configure TOTP_ENCRYPTION_KEY (at least 32 bytes) in Render before requiring authenticator enrollment.'});
         const secret=generateSecret(),enrollmentToken=crypto.randomBytes(32).toString('base64url');
         await pool.query(`INSERT INTO user_totp(user_id,pending_secret_encrypted,enrollment_token_hash,enrollment_expires_at,updated_at)
           VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes',NOW())
