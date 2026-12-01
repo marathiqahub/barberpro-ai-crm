@@ -93,7 +93,7 @@ async function mountCustomer(){
   sf.innerHTML='<option value="">No preference</option>'+services.services.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('');
   wf.innerHTML=services.services.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('');
   st.innerHTML='<option value="">No preference</option>'+staff.staff.map(x=>'<option value="'+x.id+'">'+esc(x.display_name)+'</option>').join('');
-  const saved=profile.profile||{},profileForm=panel.querySelector('#bp-profile-form');
+  const saved=profile.profile||{},profileForm=panel.querySelector('#bp-preferences');
   profileForm.preferredStaffId.value=saved.preferred_staff_id||'';profileForm.preferredServiceId.value=saved.preferred_service_id||'';
   profileForm.preferredIntervalDays.value=saved.preferred_interval_days||21;profileForm.profileNotesConsent.checked=Boolean(saved.profile_notes_consent);
   profileForm.skinNotes.value=saved.skin_notes||'';profileForm.allergyNotes.value=saved.allergy_notes||'';
@@ -110,12 +110,14 @@ async function mountCustomer(){
  panel.querySelector('#bp-preferences').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/customer/shops/'+shop.value+'/preferences',{method:'PUT',body:JSON.stringify({
   preferredStaffId:f.get('preferredStaffId')||null,preferredServiceId:f.get('preferredServiceId')||null,preferredIntervalDays:Number(f.get('preferredIntervalDays')),profileNotesConsent:e.target.profileNotesConsent.checked,
   skinNotes:f.get('skinNotes'),allergyNotes:f.get('allergyNotes'),photoConsent:e.target.photoConsent.checked,noticeVersion:'v1',
-  beforePhotoUrl:f.get('beforePhotoUrl')||null,afterPhotoUrl:f.get('afterPhotoUrl')||null})});notice(panel,'Preferences saved. Photo URLs are stored only when consent is checked.');}catch(x){notice(panel,x.message)}};
+  beforePhotoUrl:f.get('beforePhotoUrl')||null,afterPhotoUrl:f.get('afterPhotoUrl')||null,
+  marketingConsent:Boolean(profile.consents?.marketing),whatsappConsent:Boolean(profile.consents?.whatsapp),smsConsent:Boolean(profile.consents?.sms),
+  whatsappDestination:profile.messaging?.WHATSAPP?.destination||null,smsDestination:profile.messaging?.SMS?.destination||null})});notice(panel,'Preferences saved. Photo URLs are stored only when consent is checked.');}catch(x){notice(panel,x.message)}};
  panel.querySelector('#bp-waitlist-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/shops/'+shop.value+'/waitlist',{method:'POST',body:JSON.stringify({
   serviceId:Number(f.get('serviceId')),requestedDate:f.get('requestedDate'),preferredStaffId:f.get('preferredStaffId')||null,
   preferredTimeStart:f.get('preferredTimeStart')||null,preferredTimeEnd:f.get('preferredTimeEnd')||null})});notice(panel,'You have joined the waitlist. We will contact you when a matching slot opens.');}catch(x){notice(panel,x.message)}};
  panel.querySelector('#bp-review-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{const d=await api('/customer/appointments/'+f.get('appointmentId')+'/review',{method:'POST',body:JSON.stringify({rating:Number(f.get('rating')),comment:f.get('comment')})});notice(panel,d.route==='GOOGLE_REVIEW'?(d.googleReviewUrl?'Thanks for the rating. Please also share it on Google: '+d.googleReviewUrl:'Thanks for the rating. The shop has not configured its Google review link yet.'):'Thanks. Your feedback has been sent privately to the shop.');}catch(x){notice(panel,x.message)}};
- panel.querySelector('#bp-export').onclick=async()=>{try{const r=await fetch('/api/customer/data-export',{credentials:'same-origin'});if(!r.ok)throw Error('Could not export customer data');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='barberpro-personal-data.json';a.click();URL.revokeObjectURL(url);notice(panel,'Your data export was prepared.');}catch(x){notice(panel,x.message)}};
+ panel.querySelector('#bp-export').onclick=async()=>{try{const r=await fetch('/api/customer/data-export',{credentials:'same-origin'});if(!r.ok)throw Error('Could not export customer data');const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='barberpro-personal-data.json';a.style.display='none';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice(panel,'Your data export was prepared.');}catch(x){notice(panel,x.message)}};
  panel.querySelector('#bp-delete-request').onclick=async()=>{if(!confirm('Submit a request for BarberPro to review deletion of your personal data? Some records may need to be retained for legal, tax, payment or dispute obligations.'))return;try{await api('/customer/data-rights-requests',{method:'POST',body:JSON.stringify({type:'DELETE'})});notice(panel,'Deletion request submitted for review. This does not immediately erase records.');}catch(x){notice(panel,x.message)}};
 }
 function mount(){mountAdmin().catch(()=>{});mountCustomer().catch(()=>{})}
