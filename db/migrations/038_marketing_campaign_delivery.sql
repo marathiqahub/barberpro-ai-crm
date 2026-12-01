@@ -1,7 +1,8 @@
 -- Explicit campaign delivery tracking and provider template identifiers.
 ALTER TABLE shop_marketing_campaigns
   ADD COLUMN IF NOT EXISTS provider_template_name VARCHAR(160),
-  ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS sending_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS shop_marketing_campaign_deliveries (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
