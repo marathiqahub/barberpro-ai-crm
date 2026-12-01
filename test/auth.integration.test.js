@@ -226,6 +226,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
 
     // Exercise multi-shop setup, barber schedules, service availability and conflict-safe booking.
     await pool.query("UPDATE users SET role = 'ADMIN' WHERE id = $1", [registered.body.user.id]);
+    await pool.query('INSERT INTO platform_admin_members(user_id) VALUES($1)',[registered.body.user.id]);
     const adminLogin = await request('/api/auth/login', {
       method: 'POST',
       body: { email: emailA, password }
@@ -246,10 +247,6 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(barberRegistration.status, 201);
     await pool.query("UPDATE users SET role = 'BARBER' WHERE id = $1", [barberRegistration.body.user.id]);
-    const activeBarbers = await request('/api/admin/barbers', { token: emailA });
-    assert.equal(activeBarbers.status, 200);
-    assert.ok(activeBarbers.body.barbers.some(item => String(item.id) === String(barberRegistration.body.user.id)));
-
     const serviceResponse = await request(`/api/shops/${shopId}/services`, {
       method: 'POST',
       token: emailA,
@@ -265,6 +262,38 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(staffResponse.status, 201);
     const staffId = staffResponse.body.staff.id;
+    const activeBarbers = await request('/api/admin/barbers', { token: emailA });
+    assert.equal(activeBarbers.status, 200);
+    assert.ok(activeBarbers.body.barbers.some(item => String(item.id) === String(barberRegistration.body.user.id)));
+
+    const secondBarberId=registeredB.body.user.id;
+    await pool.query("UPDATE users SET role='BARBER' WHERE id=$1",[secondBarberId]);
+    const noPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:secondBarberId,displayName:'Second Barber'}
+    });
+    assert.equal(noPlanOverLimit.status,409);
+
+    const aiPlan = await pool.query(
+      `INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,max_barbers,feature_entitlements)
+       VALUES($1,'AI and two barber plan','MONTHLY',99900,2,'{"AI_INSIGHTS":true}'::jsonb) RETURNING id`,
+      ['ai-'+suffix.slice(0,28)]
+    );
+    await pool.query(
+      `INSERT INTO shop_subscriptions(shop_id,plan_id,status,current_end)
+       VALUES($1,$2,'ACTIVE',NOW()+INTERVAL '30 days')`,
+      [shopId,aiPlan.rows[0].id]
+    );
+    const withinPlanLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:secondBarberId,displayName:'Second Barber'}
+    });
+    assert.equal(withinPlanLimit.status,201);
+    const paidPlanOverLimit = await request(`/api/shops/${shopId}/staff`,{
+      method:'POST',token:emailA,
+      body:{userId:secondBarberId,displayName:'Third Barber'}
+    });
+    assert.equal(paidPlanOverLimit.status,409);
 
     // A single barber can serve a second shop through a separate membership.
     const secondShopResponse = await request('/api/shops', {
@@ -523,23 +552,33 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(Number(netStaffReport.body.staff.find(item => String(item.staff_id) === String(staffId)).captured_revenue_paise), 0);
 
-    // AI insights use aggregate shop data only and are protected by the Admin role.
-    const aiInsights = await request('/api/admin/ai/insights', {
+    // AI insights require both an explicit shop scope and a current plan entitlement.
+    const aiNoShop = await request('/api/admin/ai/insights', {
       method: 'POST', token: emailA,
       body: { from: bookingDate, to: bookingDate, question: 'What should the owner improve next week?' }
+    });
+    assert.equal(aiNoShop.status, 400);
+    const aiWithoutSubscription = await request('/api/admin/ai/insights', {
+      method: 'POST', token: emailA,
+      body: { from: bookingDate, to: bookingDate, shopId: secondShopId, question: 'What should the owner improve next week?' }
+    });
+    assert.equal(aiWithoutSubscription.status, 403);
+    const aiInsights = await request('/api/admin/ai/insights', {
+      method: 'POST', token: emailA,
+      body: { from: bookingDate, to: bookingDate, shopId, question: 'What should the owner improve next week?' }
     });
     assert.equal(aiInsights.status, 200);
     assert.equal(aiInsights.body.model, 'gpt-4o-mini');
     assert.match(aiInsights.body.analysis.summary, /Bookings and captured revenue/);
     const shopScopedAi = await request('/api/admin/ai/insights', {
       method: 'POST', token: emailA,
-      body: { from: bookingDate, to: bookingDate, shopId: secondShopId, question: 'How is this shop performing?' }
+      body: { from: bookingDate, to: bookingDate, shopId, question: 'How is this shop performing?' }
     });
     assert.equal(shopScopedAi.status, 200);
     assert.equal(shopScopedAi.body.scope, 'one selected shop');
     const customerAiDenied = await request('/api/admin/ai/insights', {
       method: 'POST', token: bookingCustomer.body.user.email,
-      body: { from: bookingDate, to: bookingDate, question: 'Show me all business insights.' }
+      body: { from: bookingDate, to: bookingDate, shopId, question: 'Show me all business insights.' }
     });
     assert.equal(customerAiDenied.status, 403);
 

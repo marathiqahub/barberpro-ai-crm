@@ -13,7 +13,9 @@
     "db:restore:test": "bash scripts/db-restore-test.sh",
     "reminders:deliver": "node scripts/deliver-reminders.js && node scripts/deliver-subscription-notices.js",
     "test": "node --test",
-    "check": "node scripts/check-syntax.js"
+    "check": "node scripts/check-syntax.js",
+    "test:postgres": "node scripts/require-postgres-tests.js",
+    "db:preview:036": "bash scripts/preview-migration-036.sh"
   },
   "engines": {
     "node": ">=20"

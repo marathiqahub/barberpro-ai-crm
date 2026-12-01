@@ -1,7 +1,7 @@
 # Subscription commercial readiness implementation
 
 ## Billing API
-Shop-scoped endpoints: `POST /api/shops/:shopId/subscription/trial`, `POST /api/shops/:shopId/subscription`, `GET /api/shops/:shopId/subscription`, `PATCH /api/shops/:shopId/subscription/cancel`, plus invoice/payment history endpoints. Platform administrators create plans at `POST /api/admin/subscription-plans`. Shop billing access is restricted to ADMIN or a row in `shop_billing_members` with SHOP_OWNER/BILLING_ADMIN.
+Shop-scoped endpoints: `POST /api/shops/:shopId/subscription/trial`, `POST /api/shops/:shopId/subscription`, `GET /api/shops/:shopId/subscription`, `PATCH /api/shops/:shopId/subscription/cancel`, plus invoice/payment history endpoints. Platform administrators create plans at `POST /api/admin/subscription-plans`. Shop billing access requires a row in `shop_billing_members` with SHOP_OWNER/BILLING_ADMIN; global ADMIN alone does not bypass it. Platform plan management requires `platform_admin_members`.
 
 Razorpay subscription webhook: `POST /api/subscriptions/webhook`; raw request bytes are signed with `RAZORPAY_SUBSCRIPTION_WEBHOOK_SECRET` (fallback `RAZORPAY_WEBHOOK_SECRET`). Configure subscription authenticated, activated, pending, halted, cancelled, completed, charged events and include the Razorpay event ID header. Delivery is idempotent in PostgreSQL.
 

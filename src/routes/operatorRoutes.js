@@ -279,7 +279,7 @@ function createOperatorRouter(pool) {
     const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
     const role=req.body?.role||'SHOP_OWNER';
     if(!Number.isSafeInteger(shopId)||shopId<1||!email||email.length>254||
-      !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!['SHOP_OWNER','SHOP_ADMIN'].includes(role)){
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['SHOP_OWNER','SHOP_ADMIN'].includes(role)){
       return res.status(400).json({error:'Provide a valid shopId, ADMIN email and SHOP_OWNER or SHOP_ADMIN role.'});
     }
     const client=await pool.connect();
@@ -291,13 +291,31 @@ function createOperatorRouter(pool) {
       await client.query(`INSERT INTO shop_admin_members(shop_id,user_id,role)
         VALUES($1,$2,$3) ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role,is_active=TRUE`,
         [shopId,user.rows[0].id,role]);
-      await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
-        VALUES($1,$2,$3) ON CONFLICT(shop_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
-        [shopId,user.rows[0].id,role==='SHOP_OWNER'?'SHOP_OWNER':'BILLING_ADMIN']);
+      if(role==='SHOP_OWNER'){
+        await client.query(`INSERT INTO shop_billing_members(shop_id,user_id,role)
+          VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER'`,
+          [shopId,user.rows[0].id]);
+      } else {
+        await client.query("DELETE FROM shop_billing_members WHERE shop_id=$1 AND user_id=$2 AND role='SHOP_OWNER'",
+          [shopId,user.rows[0].id]);
+      }
       await client.query('COMMIT');
       return res.status(200).json({assigned:true,shopId,userId:user.rows[0].id,role});
     }catch(error){await client.query('ROLLBACK').catch(()=>{});return next(error);}
     finally{client.release();}
+  });
+
+  router.post('/platform-admins', requireOperator, async (req,res,next) => {
+    const email=typeof req.body?.email==='string'?req.body.email.trim().toLowerCase():'';
+    if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      return res.status(400).json({error:'Provide a valid ADMIN email address.'});
+    try{
+      const user=await pool.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE",[email]);
+      if(!user.rowCount)return res.status(404).json({error:'Active ADMIN account not found.'});
+      await pool.query(`INSERT INTO platform_admin_members(user_id) VALUES($1)
+        ON CONFLICT(user_id) DO UPDATE SET is_active=TRUE`,[user.rows[0].id]);
+      return res.status(200).json({assigned:true,userId:user.rows[0].id});
+    }catch(error){return next(error);}
   });
 
   router.post('/activate', activationLimiter, async (req, res, next) => {

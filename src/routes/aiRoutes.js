@@ -1,5 +1,6 @@
 const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
+const { hasFeatureEntitlement } = require('../subscriptions/entitlements');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[1-9]\d*$/;
@@ -19,13 +20,19 @@ function createAiRouter(pool, tokenService, options = {}) {
   const env = options.env || process.env;
 
   router.post('/admin/ai/insights', ...admin, asyncRoute(async (req, res) => {
-    const { from, to, shopId: rawShopId = null, question = 'Review business performance and recommend the highest-impact actions for the next 7 days.' } = req.body || {};
-    const shopId = rawShopId === null || rawShopId === '' ? null :
-      (ID_RE.test(String(rawShopId)) ? Number(rawShopId) : NaN);
+    const { from, to, shopId: rawShopId, question = 'Review business performance and recommend the highest-impact actions for the next 7 days.' } = req.body || {};
+    const shopId = ID_RE.test(String(rawShopId)) ? Number(rawShopId) : NaN;
     if (!validDate(from) || !validDate(to) || from > to ||
-        (shopId !== null && !Number.isSafeInteger(shopId)) ||
+        (!Number.isSafeInteger(shopId) || shopId < 1) ||
         typeof question !== 'string' || question.trim().length < 8 || question.trim().length > 500) {
-      return res.status(400).json({ error: 'Provide valid from/to dates, an optional positive shopId, and a question between 8 and 500 characters.' });
+      return res.status(400).json({ error: 'Provide valid from/to dates, a positive shopId and a question between 8 and 500 characters.' });
+    }
+
+    const subscription=await pool.query(`SELECT ss.status,ss.current_end,ss.trial_ends_at,p.feature_entitlements
+      FROM shop_subscriptions ss JOIN barberpro_subscription_plans p ON p.id=ss.plan_id
+      WHERE ss.shop_id=$1 ORDER BY ss.created_at DESC LIMIT 1`,[shopId]);
+    if(!hasFeatureEntitlement(subscription.rows[0],'AI_INSIGHTS')) {
+      return res.status(403).json({error:'AI insights are not included in this shop subscription.'});
     }
 
     if (!env.OPENAI_API_KEY) {
@@ -65,11 +72,11 @@ function createAiRouter(pool, tokenService, options = {}) {
          COALESCE(r.net_captured_revenue_paise,0)::bigint AS net_captured_revenue_paise
        FROM shops s LEFT JOIN appointment_metrics a ON a.shop_id=s.id
        LEFT JOIN revenue_metrics r ON r.shop_id=s.id
-       WHERE ($3::bigint IS NULL OR s.id=$3)
+       WHERE s.id=$3
        ORDER BY s.name`,
       [from, to, shopId]
     );
-    if (shopId !== null && !metrics.rowCount) return res.status(404).json({ error: 'Shop not found.' });
+    if (!metrics.rowCount) return res.status(404).json({ error: 'Shop not found.' });
 
     const services = await pool.query(
       `SELECT s.id AS shop_id,s.name AS shop_name,v.name AS service_name,
@@ -85,7 +92,7 @@ function createAiRouter(pool, tokenService, options = {}) {
 
     const context = {
       period: { from, to },
-      shopScope: shopId === null ? 'all shops' : 'one selected shop',
+      shopScope: 'one selected shop',
       shops: metrics.rows.map(row => ({
         ...row,
         net_captured_revenue_inr: Number(row.net_captured_revenue_paise) / 100

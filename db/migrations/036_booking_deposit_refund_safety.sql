@@ -19,7 +19,8 @@ FROM services sv
 JOIN shop_booking_policies bp ON bp.shop_id=sv.shop_id AND bp.deposit_enabled=TRUE
 WHERE a.service_id=sv.id AND a.shop_id=sv.shop_id
   AND a.deposit_due_paise=0
-  AND a.status IN ('BOOKED','CONFIRMED','COMPLETED');
+  AND a.status IN ('BOOKED','CONFIRMED')
+  AND a.starts_at>=NOW();
 
 -- Carry forward deposits already captured through the legacy extra-payment ledger.
 UPDATE appointments a
@@ -31,7 +32,8 @@ FROM (
   WHERE payment_type='DEPOSIT' AND status='PAID'
   GROUP BY appointment_id
 ) paid
-WHERE a.id=paid.appointment_id AND a.deposit_due_paise>0;
+WHERE a.id=paid.appointment_id AND a.deposit_due_paise>0
+  AND a.status IN ('BOOKED','CONFIRMED') AND a.starts_at>=NOW();
 
 ALTER TABLE payment_refunds
   ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128);

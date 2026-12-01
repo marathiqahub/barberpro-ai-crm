@@ -18,6 +18,7 @@ test('shop-scoped customer creation API', {skip:!process.env.TEST_DATABASE_URL},
    CREATE TABLE users(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,phone TEXT,password_hash TEXT NOT NULL,role TEXT NOT NULL,is_active BOOLEAN NOT NULL DEFAULT TRUE,imported_pending_activation BOOLEAN NOT NULL DEFAULT FALSE,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
    CREATE TABLE refresh_tokens(user_id BIGINT,family_id TEXT,revoked_at TIMESTAMPTZ,expires_at TIMESTAMPTZ);
    CREATE TABLE shop_front_desk(shop_id BIGINT,user_id BIGINT,is_active BOOLEAN NOT NULL DEFAULT TRUE,PRIMARY KEY(shop_id,user_id));
+   CREATE TABLE shop_admin_members(shop_id BIGINT,user_id BIGINT,role TEXT,is_active BOOLEAN NOT NULL DEFAULT TRUE,PRIMARY KEY(shop_id,user_id));
    CREATE TABLE shop_customer_profiles(shop_id BIGINT,customer_id BIGINT,marketing_email_consent BOOLEAN NOT NULL DEFAULT FALSE,marketing_sms_consent BOOLEAN NOT NULL DEFAULT FALSE,consent_updated_at TIMESTAMPTZ,notes TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(shop_id,customer_id));
   `);
   const shop=(await db.query("INSERT INTO shops(name) VALUES('Assigned shop') RETURNING id")).rows[0].id;
@@ -26,6 +27,7 @@ test('shop-scoped customer creation API', {skip:!process.env.TEST_DATABASE_URL},
   const deskId=(await db.query("INSERT INTO users(name,email,password_hash,role) VALUES('Front desk','desk@create.test','x','FRONT_DESK') RETURNING id")).rows[0].id;
   const otherDeskId=(await db.query("INSERT INTO users(name,email,password_hash,role) VALUES('Other desk','otherdesk@create.test','x','FRONT_DESK') RETURNING id")).rows[0].id;
   await db.query("INSERT INTO shop_front_desk(shop_id,user_id) VALUES($1,$2),($3,$4)",[shop,deskId,otherShop,otherDeskId]);
+  await db.query("INSERT INTO shop_admin_members(shop_id,user_id,role) VALUES($1,$2,'SHOP_OWNER')",[shop,adminId]);
   await db.query("INSERT INTO refresh_tokens(user_id,family_id,expires_at) VALUES($1,'admin-family',NOW()+INTERVAL '1 day'),($2,'desk-family',NOW()+INTERVAL '1 day'),($3,'other-family',NOW()+INTERVAL '1 day')",[adminId,deskId,otherDeskId]);
   const tokenService={verifyAccessToken(token){const map={admin:{sub:adminId,familyId:'admin-family'},desk:{sub:deskId,familyId:'desk-family'},other:{sub:otherDeskId,familyId:'other-family'}};if(!map[token])throw Error('bad token');return map[token]}};
   const app=express();app.use(express.json());app.use('/api',createOperationsRouter(db,tokenService));

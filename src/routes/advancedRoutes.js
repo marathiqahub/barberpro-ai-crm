@@ -9,6 +9,7 @@ const {generateSecret,encryptSecret,decryptSecret,matchingTotpStep,verifyTotp,ot
 const {toCsv,parseCsv}=require('../advanced/csv');
 const {scheduleAppointmentReminders}=require('../messaging/reminders');
 const {verifyRazorpayWebhook,normalizeSubscriptionWebhook}=require('../subscriptions/webhook');
+const {hasFeatureEntitlement}=require('../subscriptions/entitlements');
 
 function createAdvancedRouter(pool,tokenService){
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
@@ -37,7 +38,7 @@ function createAdvancedRouter(pool,tokenService){
  const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
  const hmac=(secret,value)=>crypto.createHmac('sha256',secret).update(value).digest('hex');
  const safeEqual=(a,b)=>{const x=Buffer.from(String(a||''),'hex'),y=Buffer.from(String(b||''),'hex');return x.length===y.length&&x.length>0&&crypto.timingSafeEqual(x,y);};
- async function shopAccess(user,shopId){if(user.role==='ADMIN')return true;const q=await pool.query('SELECT 1 FROM shop_staff WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return q.rowCount>0;}
+ async function shopAccess(user,shopId){if(user.role==='ADMIN'){const a=await pool.query('SELECT 1 FROM shop_admin_members WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return a.rowCount>0;}const q=await pool.query('SELECT 1 FROM shop_staff WHERE shop_id=$1 AND user_id=$2 AND is_active=TRUE',[shopId,user.id]);return q.rowCount>0;}
  async function featureEnabled(shopId,feature){
   const sub=await pool.query(`SELECT p.feature_entitlements,ss.status,ss.current_end,ss.trial_ends_at
    FROM shop_subscriptions ss JOIN barberpro_subscription_plans p ON p.id=ss.plan_id
@@ -190,13 +191,13 @@ function createAdvancedRouter(pool,tokenService){
   const status=['REQUESTED','APPROVED','DECLINED','CANCELLED'].includes(q.query.status)?q.query.status:'REQUESTED';
   const out=await pool.query(`SELECT r.*,sh.name shop_name,st.display_name staff_name,target.display_name target_staff_name
    FROM shop_staff_shift_requests r JOIN shops sh ON sh.id=r.shop_id JOIN shop_staff st ON st.id=r.staff_id
-   LEFT JOIN shop_staff target ON target.id=r.target_staff_id WHERE r.status=$1 ORDER BY r.created_at`,[status]);s.json({requests:out.rows});
+   LEFT JOIN shop_staff target ON target.id=r.target_staff_id WHERE r.status=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=r.shop_id AND m.user_id=$2 AND m.is_active=TRUE) ORDER BY r.created_at`,[status,q.user.id]);s.json({requests:out.rows});
  }));
  r.post('/admin/shift-requests/:requestId/review',...admin,wrap(async(q,s)=>{
   const requestId=id(q.params.requestId),decision=q.body?.decision,note=String(q.body?.note||'').slice(0,500);
   if(!requestId||!['APPROVED','DECLINED'].includes(decision))return s.status(400).json({error:'decision must be APPROVED or DECLINED.'});
   const c=await pool.connect();try{await c.query('BEGIN');
-   const req=await c.query('SELECT * FROM shop_staff_shift_requests WHERE id=$1 AND status=\'REQUESTED\' FOR UPDATE',[requestId]);
+   const req=await c.query('SELECT * FROM shop_staff_shift_requests WHERE id=$1 AND status=\'REQUESTED\' AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=shop_staff_shift_requests.shop_id AND m.user_id=$2 AND m.is_active=TRUE) FOR UPDATE',[requestId,q.user.id]);
    if(!req.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Pending shift request not found.'});}
    const x=req.rows[0];
    if(decision==='APPROVED'&&x.request_type==='TIME_OFF'){
@@ -231,7 +232,7 @@ function createAdvancedRouter(pool,tokenService){
   const serviceId=id(q.params.serviceId),cleanup=Number(q.body?.cleanupMinutes),chemical=q.body?.chemicalConsentRequired;
   if(!serviceId||!Number.isInteger(cleanup)||cleanup<0||cleanup>120||typeof chemical!=='boolean')return s.status(400).json({error:'Provide cleanupMinutes (0–120) and chemicalConsentRequired boolean.'});
   const c=await pool.connect();try{await c.query('BEGIN');
-   const out=await c.query('UPDATE services SET cleanup_minutes=$2,chemical_consent_required=$3,updated_at=NOW() WHERE id=$1 RETURNING id,shop_id,name,cleanup_minutes,chemical_consent_required',[serviceId,cleanup,chemical]);
+   const out=await c.query('UPDATE services SET cleanup_minutes=$2,chemical_consent_required=$3,updated_at=NOW() WHERE id=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=services.shop_id AND m.user_id=$4 AND m.is_active=TRUE) RETURNING id,shop_id,name,cleanup_minutes,chemical_consent_required',[serviceId,cleanup,chemical,q.user.id]);
    if(!out.rowCount){await c.query('ROLLBACK');return s.sendStatus(404);}
    await c.query("UPDATE appointments SET ends_at=ends_at WHERE service_id=$1 AND status IN('BOOKED','CONFIRMED') AND starts_at>NOW()",[serviceId]);
    await c.query('COMMIT');s.json({service:out.rows[0]});
@@ -339,16 +340,16 @@ function createAdvancedRouter(pool,tokenService){
 
  // SaaS subscription catalogue, trials, Razorpay checkout and cancellation.
  r.get('/subscription-plans',authenticate,wrap(async(q,s)=>{
-  const out=await pool.query('SELECT id,code,name,billing_period,amount_paise,feature_entitlements FROM barberpro_subscription_plans WHERE is_active=TRUE ORDER BY amount_paise');
+  const out=await pool.query('SELECT id,code,name,billing_period,amount_paise,max_barbers,feature_entitlements FROM barberpro_subscription_plans WHERE is_active=TRUE ORDER BY amount_paise');
   s.json({plans:out.rows});
  }));
  r.post('/admin/subscription-plans',...admin,wrap(async(q,s)=>{
-  const b=q.body||{},code=String(b.code||'').toLowerCase(),name=String(b.name||'').trim(),period=b.billingPeriod,amount=Number(b.amountPaise),features=b.featureEntitlements||{};
+  const b=q.body||{},code=String(b.code||'').toLowerCase(),name=String(b.name||'').trim(),period=b.billingPeriod,amount=Number(b.amountPaise),maxBarbers=Number(b.maxBarbers),features=b.featureEntitlements||{};
   if(!features||typeof features!=='object'||Array.isArray(features)||Object.values(features).some(value=>typeof value!=='boolean'))return s.status(400).json({error:'featureEntitlements must be a JSON object of boolean feature flags.'});
-  if(!/^[a-z0-9_-]{2,40}$/.test(code)||!name||name.length>120||!['MONTHLY','YEARLY'].includes(period)||!Number.isSafeInteger(amount)||amount<100)return s.status(400).json({error:'Provide plan code, name, MONTHLY/YEARLY period and amountPaise.'});
+  if(!/^[a-z0-9_-]{2,40}$/.test(code)||!name||name.length>120||!['MONTHLY','YEARLY'].includes(period)||!Number.isSafeInteger(amount)||amount<100||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500)return s.status(400).json({error:'Provide plan code, name, MONTHLY/YEARLY period, amountPaise and maxBarbers (1–500).'});
   if((await pool.query('SELECT 1 FROM barberpro_subscription_plans WHERE code=$1',[code])).rowCount)return s.status(409).json({error:'A plan with this code already exists.'});
   const plan=await razorpay('/plans','POST',{period:period==='MONTHLY'?'monthly':'yearly',interval:1,item:{name,amount,currency:'INR',description:'BarberPro '+name}});
-  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,feature_entitlements) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING *`,[code,name,period,amount,plan.id,JSON.stringify(features)]);
+  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,max_barbers,feature_entitlements) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,[code,name,period,amount,plan.id,maxBarbers,JSON.stringify(features)]);
   s.status(201).json({plan:saved.rows[0]});
  }));
  r.post('/admin/shops/:shopId/subscription/trial',...admin,wrap(async(q,s)=>{
@@ -382,6 +383,14 @@ function createAdvancedRouter(pool,tokenService){
    if(existing.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'This shop already has a pending or active subscription.'});}
    const plan=await c.query('SELECT * FROM barberpro_subscription_plans WHERE id=$1 AND is_active=TRUE',[planId]);
    if(!plan.rowCount||!plan.rows[0].razorpay_plan_id){await c.query('ROLLBACK');return s.status(404).json({error:'Configured Razorpay plan not found.'});}
+   const capacity=await c.query(`SELECT p.max_barbers,
+     (SELECT COUNT(*)::int FROM shop_staff st WHERE st.shop_id=$1 AND st.is_active=TRUE) AS active_barbers
+     FROM barberpro_subscription_plans p WHERE p.id=$2`,[shopId,planId]);
+   const limit=Number(capacity.rows[0]?.max_barbers),active=Number(capacity.rows[0]?.active_barbers||0);
+   if(!capacity.rowCount||!Number.isInteger(limit)||limit<1||active>limit){
+    await c.query('ROLLBACK');
+    return s.status(409).json({error:'The selected plan must have a configured barber limit that covers this shop.',barberLimit:Number.isInteger(limit)?limit:null,activeBarbers:active});
+   }
    const sub=await razorpay('/subscriptions','POST',{plan_id:plan.rows[0].razorpay_plan_id,total_count:plan.rows[0].billing_period==='YEARLY'?5:60,quantity:1,customer_notify:0,notes:{shopId:String(shopId),planId:String(planId),shopName:shop.rows[0].name}});
    const saved=await c.query(`INSERT INTO shop_subscriptions(shop_id,plan_id,razorpay_subscription_id,status,short_url,provider_payload,created_by) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING *`,[shopId,planId,sub.id,sub.status?.toUpperCase()||'CREATED',sub.short_url,JSON.stringify(sub),q.user.id]);
    await c.query('COMMIT');s.status(201).json({subscription:saved.rows[0],checkoutUrl:sub.short_url});

@@ -25,6 +25,7 @@ const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
+const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
 const { isValidShopId } = require('./utils/validation');
@@ -52,34 +53,91 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", 'https://checkout.razorpay.com'], frameSrc: ["'self'", 'https://checkout.razorpay.com', 'https://api.razorpay.com'], connectSrc: ["'self'", 'https://api.razorpay.com'] } } }));
 const bookingTokens = createTokenService(loadAuthConfig());
-const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
-const requireShopAdmin = createShopAdminMiddleware(pool);
-
-// All shop-admin APIs are scoped to an explicit shop membership. Platform-level
-// endpoints without a shop id retain their separate platform-admin authorization.
-app.use('/api', (req,res,next) => {
-  const path=req.path;
-  let match=path.match(/(?:^|\\/)admin\\/shops\\/([1-9]\\d*)(?:\\/|$)/);
-  if(!match){
-    const protectedShopRoutes=[
-      /^\\/shops\\/([1-9]\\d*)\\/staff(?:\\/|$)/,
-      /^\\/shops\\/([1-9]\\d*)\\/services$/ ,
-      /^\\/shops\\/([1-9]\\d*)\\/(?:tax-profile|invoices|daily-close|gst-returns(?:\\/|$)|customers(?:\\/|$))/
-    ];
-    if(['POST','PUT','PATCH','DELETE'].includes(req.method)||req.method==='GET'){
-      for(const pattern of protectedShopRoutes){match=path.match(pattern);if(match)break;}
-    }
-  }
-  if(!match)return next();
-  req.shopScopeId=Number(match[1]);
-  return authenticateShopAdmin(req,res,()=>{
-    if(req.user?.role!=='ADMIN')return next();
-    return requireShopAdmin(req,res,next);
-  });
-});
 const paymentRouter = createPaymentRouter(pool, bookingTokens);
 app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
 app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+
+const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
+const requireShopAdmin = createShopAdminMiddleware(pool);
+const requirePlatformAdmin = createPlatformAdminMiddleware(pool);
+async function requireAnyShopAdmin(req,res,next) {
+  try {
+    if(req.user?.role!=='ADMIN')return next();
+    const membership=await pool.query('SELECT shop_id FROM shop_admin_members WHERE user_id=$1 AND is_active=TRUE',[req.user.id]);
+    if(!membership.rowCount)return res.status(403).json({error:'You are not an administrator of any shop.'});
+    req.adminShopIds=membership.rows.map(row=>Number(row.shop_id));
+    return next();
+  } catch(error) { return next(error); }
+}
+
+// Shop-admin requests are checked before reaching any route module. Global
+// ADMIN role alone is never sufficient to read or mutate shop data.
+app.use('/api', (req,res,next) => {
+  let path;
+  try { path=decodeURIComponent(req.path).toLowerCase().replace(/\/+$/,'')||'/'; }
+  catch { return res.status(400).json({error:'Invalid request path.'}); }
+  let match=path.match(/(?:^|\/)admin\/shops\/([1-9]\d*)(?:\/|$)/);
+  if(!match && path==='/admin/ai/insights') {
+    const shopId=Number(req.body?.shopId ?? req.query.shopId);
+    if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required for shop-scoped AI insights.'});
+    match=[null,String(shopId)];
+  }
+  if(!match && path==='/admin/front-desk-users') {
+    const shopId=Number(req.body?.shopId);
+    if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required to manage front-desk users.'});
+    match=[null,String(shopId)];
+  }
+  const staffRouteMatch=path.match(/^\/staff\/([1-9]\d+)\//);
+  if(!match&&staffRouteMatch&&['GET','POST','PUT','PATCH','DELETE'].includes(req.method)){
+    return pool.query('SELECT shop_id FROM shop_staff WHERE id=$1 AND is_active=TRUE',[Number(staffRouteMatch[1])])
+      .then(result=>{
+        if(!result.rowCount)return res.status(404).json({error:'Active staff membership not found.'});
+        req.shopScopeId=Number(result.rows[0].shop_id);
+        return authenticateShopAdmin(req,res,()=>{
+          if(req.user?.role!=='ADMIN')return next();
+          return requireShopAdmin(req,res,next);
+        });
+      }).catch(next);
+  }
+  if(!match){
+    const protectedShopRoutes=[
+      {pattern:/^\/shops\/([1-9]\d*)\/staff$/,methods:['POST']},
+      {pattern:/^\/shops\/([1-9]\d*)\/services$/,methods:['POST']},
+      {pattern:/^\/shops\/([1-9]\d*)\/(?:tax-profile|invoices|daily-close|gst-returns(?:\/|$)|customers(?:\/|$))/,methods:['GET','POST','PUT','PATCH','DELETE']}
+    ];
+    for(const route of protectedShopRoutes){
+      if(route.methods.includes(req.method)){match=path.match(route.pattern);if(match)break;}
+    }
+  }
+  if(match){
+    req.shopScopeId=Number(match[1]);
+    return authenticateShopAdmin(req,res,()=>{
+      if(req.user?.role!=='ADMIN')return next();
+      return requireShopAdmin(req,res,next);
+    });
+  }
+  const platformOnly =
+    (path==='/shops' && req.method==='POST') ||
+    (path==='/admin/subscription-plans' && req.method==='POST') ||
+    (/^\/admin\/subscription-plans\/[1-9]\d+$/.test(path) && req.method==='PATCH') ||
+    (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
+    (path==='/marketing/leads' && req.method==='GET');
+  if(platformOnly){
+    return authenticateShopAdmin(req,res,()=>requirePlatformAdmin(req,res,next));
+  }
+  const anyShopAdminRoutes=new Set([
+    '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
+    '/admin/reports','/admin/services','/admin/shift-requests'
+  ]);
+  const anyShopAdminMatch=anyShopAdminRoutes.has(path) ||
+    /^\/admin\/(?:services|shift-requests)\/[1-9]\d+/.test(path) ||
+    /^\/payments\/(?:reconciliation|[1-9]\d+\/refunds)$/.test(path);
+  if(anyShopAdminMatch){
+    return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
+  }
+  return next();
+});
+
 
 app.get('/health/live', (req, res) => res.status(200).json({ status: 'ok' }));
 app.get('/health/ready', async (req, res) => {
@@ -214,7 +272,7 @@ server.requestTimeout = 30_000;
 server.keepAliveTimeout = 5_000;
 
 let shutdownStarted = false;
-async function shutdown() {
+async function shutdown(exitCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
   shuttingDown = true;
@@ -224,7 +282,7 @@ async function shutdown() {
     try {
       await pool.end();
       clearTimeout(forceExit);
-      process.exit(0);
+      process.exit(exitCode);
     } catch (error) {
       console.error('Shutdown failed:', error.message);
       process.exit(1);
@@ -232,5 +290,7 @@ async function shutdown() {
   });
 }
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('uncaughtException', error => { console.error('Fatal uncaught exception:', error); shutdown(1); });
+process.on('unhandledRejection', reason => { console.error('Fatal unhandled rejection:', reason); shutdown(1); });
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));

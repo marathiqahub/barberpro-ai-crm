@@ -19,6 +19,17 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   if(!response.ok)throw Object.assign(new Error(data.error?.description||'Razorpay request failed.'),{status:502});
   return data;
  }
+ async function planBarberCapacity(db,shopId,planId){
+  await db.query('SELECT id FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+  const result=await db.query(`SELECT p.max_barbers,
+    (SELECT COUNT(*)::int FROM shop_staff st WHERE st.shop_id=$1 AND st.is_active=TRUE) AS active_barbers
+    FROM barberpro_subscription_plans p WHERE p.id=$2 AND p.is_active=TRUE`,[shopId,planId]);
+  if(!result.rowCount)return {ok:false,error:'Active plan not found.'};
+  const limit=result.rows[0].max_barbers,active=Number(result.rows[0].active_barbers);
+  if(!Number.isInteger(Number(limit))||Number(limit)<1)return {ok:false,error:'This plan has no configured barber limit.'};
+  if(active>Number(limit))return {ok:false,error:'The shop already has more active barbers than this plan allows.',barberLimit:Number(limit),activeBarbers:active};
+  return {ok:true};
+ }
  async function canBill(user,shopId) {
   const q=await pool.query("SELECT 1 FROM shop_billing_members WHERE shop_id=$1 AND user_id=$2 AND role IN('SHOP_OWNER','BILLING_ADMIN')",[shopId,user.id]);
   return q.rowCount>0;
@@ -29,18 +40,49 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   canBill(req.user,shopId).then(allowed=>{if(!allowed)return res.status(403).json({error:'Billing access is limited to your own shop.'});req.shopId=shopId;next();}).catch(next);
  }
  r.post('/admin/subscription-plans',...admin,wrap(async(q,s)=>{
-  const {code,name,billingPeriod,amountPaise,featureEntitlements={}}=q.body||{};
-  if(!/^[a-z0-9-]{2,40}$/.test(code||'')||typeof name!=='string'||!name.trim()||!['MONTHLY','YEARLY'].includes(billingPeriod)||!Number.isSafeInteger(amountPaise)||amountPaise<100||!featureEntitlements||typeof featureEntitlements!=='object'||Array.isArray(featureEntitlements)||Object.values(featureEntitlements).some(v=>typeof v!=='boolean'))return s.status(400).json({error:'Invalid plan details.'});
+  const {code,name,billingPeriod,amountPaise,maxBarbers,featureEntitlements={}}=q.body||{};
+  if(!/^[a-z0-9-]{2,40}$/.test(code||'')||typeof name!=='string'||!name.trim()||!['MONTHLY','YEARLY'].includes(billingPeriod)||!Number.isSafeInteger(amountPaise)||amountPaise<100||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500||!featureEntitlements||typeof featureEntitlements!=='object'||Array.isArray(featureEntitlements)||Object.values(featureEntitlements).some(v=>typeof v!=='boolean'))return s.status(400).json({error:'Invalid plan details.'});
   const remote=await provider('/plans','POST',{period:billingPeriod==='MONTHLY'?'monthly':'yearly',interval:1,item:{name:name.trim(),amount:amountPaise,currency:'INR'},notes:{code}});
-  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,feature_entitlements)
-   VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING *`,[code,name.trim(),billingPeriod,amountPaise,remote.id,JSON.stringify(featureEntitlements)]);
+  const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,max_barbers,feature_entitlements)
+   VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,[code,name.trim(),billingPeriod,amountPaise,remote.id,maxBarbers,JSON.stringify(featureEntitlements)]);
   s.status(201).json({plan:saved.rows[0]});
  }));
+ r.patch('/admin/subscription-plans/:planId',...admin,wrap(async(q,s)=>{
+  const planId=validId(q.params.planId),maxBarbers=q.body?.maxBarbers,features=q.body?.featureEntitlements;
+  if(!planId||!Number.isInteger(maxBarbers)||maxBarbers<1||maxBarbers>500||
+    (features!==undefined&&(!features||typeof features!=='object'||Array.isArray(features)||Object.values(features).some(v=>typeof v!=='boolean'))))
+    return s.status(400).json({error:'Provide maxBarbers from 1 to 500 and optional boolean feature entitlements.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const lockedPlan=await client.query('SELECT id FROM barberpro_subscription_plans WHERE id=$1 FOR UPDATE',[planId]);
+    if(!lockedPlan.rowCount){await client.query('ROLLBACK');return s.status(404).json({error:'Subscription plan not found.'});}
+    await client.query(`SELECT sh.id FROM shops sh JOIN shop_subscriptions ss ON ss.shop_id=sh.id
+      WHERE ss.plan_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()))
+        OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
+      ORDER BY sh.id FOR UPDATE OF sh`,[planId]);
+    const overLimit=await client.query(`SELECT ss.shop_id,COUNT(st.id)::int AS active_barbers
+      FROM shop_subscriptions ss LEFT JOIN shop_staff st ON st.shop_id=ss.shop_id AND st.is_active=TRUE
+      WHERE ss.plan_id=$1 AND ((ss.status='ACTIVE' AND (ss.current_end IS NULL OR ss.current_end>NOW()))
+        OR (ss.status='TRIALING' AND ss.trial_ends_at>NOW()))
+      GROUP BY ss.shop_id HAVING COUNT(st.id)>$2`,[planId,maxBarbers]);
+    if(overLimit.rowCount){await client.query('ROLLBACK');return s.status(409).json({error:'This limit is below the current active barber count for one or more subscribed shops.',shops:overLimit.rows});}
+    const out=await client.query(`UPDATE barberpro_subscription_plans SET max_barbers=$2,
+      feature_entitlements=COALESCE($3::jsonb,feature_entitlements),updated_at=NOW()
+      WHERE id=$1 RETURNING *`,[planId,maxBarbers,features===undefined?null:JSON.stringify(features)]);
+    await client.query('COMMIT');
+    return s.json({plan:out.rows[0]});
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+  finally{client.release();}
+ }));
+
  r.post('/shops/:shopId/subscription/trial',...signed,billing,wrap(async(q,s)=>{
   const planId=validId(q.body?.planId);if(!planId)return s.status(400).json({error:'Valid planId is required.'});
   const c=await pool.connect();try{await c.query('BEGIN');
    const plan=await c.query('SELECT id FROM barberpro_subscription_plans WHERE id=$1 AND is_active=TRUE',[planId]);
    if(!plan.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Active plan not found.'});}
+   const capacity=await planBarberCapacity(c,q.shopId,planId);
+   if(!capacity.ok){await c.query('ROLLBACK');return s.status(409).json(capacity);}
    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('subscription-shop:'||$1::text,0))",[q.shopId]);
    const existing=await c.query("SELECT id,status FROM shop_subscriptions WHERE shop_id=$1 AND status IN('CREATED','AUTHENTICATED','ACTIVE','PENDING','TRIALING') FOR UPDATE",[q.shopId]);
    if(existing.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Shop already has a current subscription.'});}
@@ -56,6 +98,8 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('subscription-shop:'||$1::text,0))",[q.shopId]);
    const plan=await c.query('SELECT id,razorpay_plan_id FROM barberpro_subscription_plans WHERE id=$1 AND is_active=TRUE',[planId]);
    if(!plan.rowCount||!plan.rows[0].razorpay_plan_id){await c.query('ROLLBACK');return s.status(404).json({error:'Active provider-backed plan not found.'});}
+   const capacity=await planBarberCapacity(c,q.shopId,planId);
+   if(!capacity.ok){await c.query('ROLLBACK');return s.status(409).json(capacity);}
    const current=await c.query("SELECT id FROM shop_subscriptions WHERE shop_id=$1 AND status IN('CREATED','AUTHENTICATED','ACTIVE','PENDING','TRIALING') FOR UPDATE",[q.shopId]);
    if(current.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Shop already has a current subscription.'});}
    const remote=await provider('/subscriptions','POST',{plan_id:plan.rows[0].razorpay_plan_id,total_count:120,customer_notify:1,notes:{shopId:String(q.shopId),planId:String(planId)}});

@@ -34,7 +34,7 @@ function createHarness(){
         async query(sql,params){
           if(sql==='BEGIN')return {rowCount:0,rows:[]};
           if(sql==='COMMIT'||sql==='ROLLBACK'){if(unlock){unlock();unlock=null;}return {rowCount:0,rows:[]};}
-          if(sql.includes('SELECT * FROM payments WHERE id=$1 FOR UPDATE')){
+          if(sql.includes('SELECT p.* FROM payments p WHERE p.id=$1 AND EXISTS(')){
             let release;const previous=tail;tail=new Promise(resolve=>{release=resolve;});await previous;unlock=release;
             return {rowCount:1,rows:[{...payment}]};
           }

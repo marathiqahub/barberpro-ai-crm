@@ -228,7 +228,7 @@ No DNS, domain purchase, Render custom-domain, environment-variable, account, or
 
 ## SaaS subscription model
 
-BarberPro shop subscriptions, Razorpay plan setup, 14-day trials, cancellation, webhook configuration and feature entitlements are documented in [docs/subscription-model.md](docs/subscription-model.md). Migrations `033_subscription_trial_lifecycle.sql` and `035_subscription_webhook_safety.sql` add trial lifecycle and webhook safety state. Existing shops without subscription records retain legacy access during rollout.
+BarberPro shop subscriptions, Razorpay plan setup, 14-day trials, cancellation, webhook configuration and feature entitlements are documented in [docs/subscription-model.md](docs/subscription-model.md). Migrations `033_subscription_trial_lifecycle.sql` and `035_subscription_webhook_safety.sql` add trial lifecycle and webhook safety state. Shops without a current subscription receive only the core booking/reminder/deposit/queue workflow; premium feature flags fail closed. See the launch-scope, shop-admin and migration-order documents before rollout.
 
 
 ## Subscription commercial readiness
