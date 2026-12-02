@@ -24,4 +24,10 @@ function campaignCanBePrepared(channel, subject, message, audience) {
     ['ALL_CONSENTED', 'NO_VISIT_30_DAYS', 'LOYALTY_MEMBERS'].includes(audience);
 }
 
-module.exports = { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared };
+function reviewDestination(rating, googleReviewUrl) {
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new TypeError('Invalid review rating.');
+  const url = typeof googleReviewUrl === 'string' && /^https:\/\//i.test(googleReviewUrl) ? googleReviewUrl : null;
+  return { route: url ? 'GOOGLE_REVIEW' : 'PRIVATE_FEEDBACK', googleReviewUrl: url };
+}
+
+module.exports = { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared, reviewDestination };
