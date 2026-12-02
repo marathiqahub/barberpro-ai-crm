@@ -21,8 +21,15 @@ function createWhatsAppRouter(pool,options={}){
    if(!shop.rowCount)continue;const shopId=shop.rows[0].id;let body=String(msg.text?.body||'').trim();if(msg.type==='interactive'){const reply=msg.interactive?.button_reply?.id||msg.interactive?.list_reply?.id||'';const match=String(reply).match(/^(confirm|cancel)[_:-](\\d+)$/i);if(match)body=match[1].toUpperCase()+' '+match[2];}
    const user=await pool.query("SELECT id FROM users WHERE regexp_replace(COALESCE(phone,''),'[^0-9]','','g')=$1 AND role='CUSTOMER' AND is_active=TRUE AND phone_verified_at IS NOT NULL LIMIT 1",[msg.from.replace(/\D/g,'')]);
    let reply='Welcome to '+shop.rows[0].name+'! Reply SERVICES to see services and prices. To request a booking, reply BOOK <service-id> <staff-id> <YYYY-MM-DDTHH:MM:SS+05:30>.';
+   const optOut=/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)$/i.test(body);
    const command=body.match(/^(CONFIRM|CANCEL)\\s+(\\d+)$/i);
-   if(command){
+   if(optOut){
+    const digits=String(msg.from).replace(/\\D/g,'');
+    await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW() WHERE shop_id=$1 AND channel='WHATSAPP' AND regexp_replace(destination,'[^0-9]','','g')=$2`,[shopId,digits]);
+    await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL WHERE r.shop_id=$1 AND r.channel='WHATSAPP' AND r.status IN('PENDING','PROCESSING') AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g')=$2)`,[shopId,digits]);
+    reply='You have been unsubscribed from WhatsApp messages from '+shop.rows[0].name+'.';
+   }
+   else if(command){
     if(!user.rowCount)reply='Please sign in to your BarberPro account and verify this WhatsApp number before confirming or cancelling.';
     else if(command[1].toUpperCase()==='CONFIRM'){
      const updated=await pool.query(`UPDATE appointments SET status='CONFIRMED',updated_at=NOW()
