@@ -5,6 +5,7 @@ const {deliver}=require('../messaging/delivery');
 const {scheduleAppointmentReminders}=require('../messaging/reminders');
 const {offerWaitlistEntry}=require('./retentionRoutes');
 const {processWhatsAppAssistant}=require('../messaging/whatsapp-assistant');
+const {reviewDestination}=require('../crm/rules');
 function createWhatsAppRouter(pool,options={}){
  const r=express.Router(),env=options.env||process.env,fetchImpl=options.fetchImpl||global.fetch;
  r.get('/webhooks/whatsapp',(q,s)=>{const mode=q.query['hub.mode'],token=q.query['hub.verify_token'],challenge=q.query['hub.challenge'];if(mode==='subscribe'&&token&&token===env.META_WHATSAPP_VERIFY_TOKEN)return s.status(200).send(challenge);return s.sendStatus(403)});
@@ -74,8 +75,7 @@ function createWhatsAppRouter(pool,options={}){
       ON CONFLICT(appointment_id,customer_id) DO NOTHING RETURNING id,rating`,
       [Number(m[2]),shopId,user.rows[0].id,Number(m[1]),m[3]||null]);
      if(!feedback.rowCount)reply='We could not match that completed visit or feedback was already received. Please contact the shop if you need help.';
-     else if(Number(m[1])>=4){const link=await pool.query('SELECT google_review_url FROM shop_booking_policies WHERE shop_id=$1',[shopId]);reply=link.rows[0]?.google_review_url?'Thank you for the great rating! If you have a moment, please share it on Google: '+link.rows[0].google_review_url:'Thank you for your feedback!';}
-     else reply='Thank you for your honest feedback. Your rating has been shared privately with the shop so the team can improve.';
+     else{const link=await pool.query('SELECT google_review_url FROM shop_appointment_policies WHERE shop_id=$1',[shopId]);const destination=reviewDestination(Number(m[1]),link.rows[0]?.google_review_url||null);reply=destination.googleReviewUrl?'Thank you for your feedback! You can also share your experience on Google: '+destination.googleReviewUrl:'Thank you for your feedback!';}
     }
    }
    else if(/^services$/i.test(body)){const services=await pool.query('SELECT id,name,price,duration_minutes FROM services WHERE shop_id=$1 AND is_active=TRUE ORDER BY name LIMIT 20',[shopId]);const barbers=await pool.query('SELECT id,display_name FROM shop_staff WHERE shop_id=$1 AND is_active=TRUE ORDER BY display_name',[shopId]);reply='Available services:\n'+services.rows.map(x=>x.id+'. '+x.name+' — ₹'+Number(x.price).toFixed(2)+' ('+x.duration_minutes+' min)').join('\n')+'\nBarbers:\n'+barbers.rows.map(x=>x.id+'. '+x.display_name).join('\n')+'\nSend SLOTS <service-id> <YYYY-MM-DD> to find live times.'}
