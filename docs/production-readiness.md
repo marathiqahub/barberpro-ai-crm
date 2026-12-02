@@ -12,6 +12,15 @@
 - The production migration ledger was checked read-only on 29 November 2026. It records migrations through `035_whatsapp_ai_receptionist.sql`, including all three distinct `035_*.sql` files and both `033_*.sql` files. `036_booking_deposit_refund_safety.sql` and `037_launch_entitlements_shop_admin.sql` were not yet applied at the time of the check.
 - No backup configuration or completed restore drill was established from the available Render service/database metadata. A successful health check or migration history is not proof of a recoverable backup.
 
+
+## Security hardening in the consolidated readiness PR
+
+- Staff-resource and subscription-plan path matchers accept every positive decimal ID, including 1–9; unit regression coverage explicitly checks IDs 1, 9 and 10. Staff-resource requests resolve the staff row's shop and pass through the existing active shop-admin membership middleware before the route handler.
+- Production API documentation is disabled unless `API_DOCS_ENABLED=true`; the Render Blueprint explicitly sets it to `false`. Non-production environments retain docs by default.
+- Public `POST /api/customers` returns the same generic `202` response for newly accepted and duplicate email submissions, rather than disclosing whether an address already exists. Validation errors remain explicit.
+- Privileged-account TOTP enforcement is enabled in the Render Blueprint. Before applying that Blueprint, configure a random `TOTP_ENCRYPTION_KEY` of at least 32 bytes in Render and communicate enrollment/recovery steps to all ADMIN/BARBER users. Accounts must enroll before receiving a session.
+- CI and Docker builds run `npm audit --omit=dev` after dependency installation. A committed lockfile and `npm ci` remain a separate reproducibility requirement and must be completed before declaring builds fully deterministic.
+
 ## Required infrastructure before a paid-customer launch
 
 1. **Database:** upgrade the existing PostgreSQL instance to a non-expiring paid plan with capacity appropriate to measured workload. Confirm automated backups/PITR and their retention window in the Render dashboard for the selected plan. Keep the same database identity/connection string where possible.

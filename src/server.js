@@ -26,6 +26,7 @@ const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
 const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
+const { matchStaffResourcePath, isSubscriptionPlanPatchPath } = require('./auth/path-guards');
 const { loadAuthConfig } = require('./auth/config');
 const { createTokenService } = require('./auth/tokens');
 const { isValidShopId } = require('./utils/validation');
@@ -87,7 +88,7 @@ app.use('/api', (req,res,next) => {
     if(!Number.isSafeInteger(shopId)||shopId<1)return res.status(400).json({error:'shopId is required to manage front-desk users.'});
     match=[null,String(shopId)];
   }
-  const staffRouteMatch=path.match(/^\/staff\/([1-9]\d+)\//);
+  const staffRouteMatch=matchStaffResourcePath(path);
   if(!match&&staffRouteMatch&&['GET','POST','PUT','PATCH','DELETE'].includes(req.method)){
     return pool.query('SELECT shop_id FROM shop_staff WHERE id=$1 AND is_active=TRUE',[Number(staffRouteMatch[1])])
       .then(result=>{
@@ -119,7 +120,7 @@ app.use('/api', (req,res,next) => {
   const platformOnly =
     (path==='/shops' && req.method==='POST') ||
     (path==='/admin/subscription-plans' && req.method==='POST') ||
-    (/^\/admin\/subscription-plans\/[1-9]\d+$/.test(path) && req.method==='PATCH') ||
+    (isSubscriptionPlanPatchPath(path) && req.method==='PATCH') ||
     (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
     (path==='/marketing/leads' && req.method==='GET');
   if(platformOnly){
@@ -130,8 +131,8 @@ app.use('/api', (req,res,next) => {
     '/admin/reports','/admin/services','/admin/shift-requests'
   ]);
   const anyShopAdminMatch=anyShopAdminRoutes.has(path) ||
-    /^\/admin\/(?:services|shift-requests)\/[1-9]\d+/.test(path) ||
-    /^\/payments\/(?:reconciliation|[1-9]\d+\/refunds)$/.test(path);
+    /^\/admin\/(?:services|shift-requests)\/[1-9]\d*/.test(path) ||
+    /^\/payments\/(?:reconciliation|[1-9]\d*\/refunds)$/.test(path);
   if(anyShopAdminMatch){
     return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
   }
@@ -150,13 +151,16 @@ app.get('/health/ready', async (req, res) => {
   }
 });
 
-app.get('/openapi.json', (req, res) => res.json(openapiSpec));
-// Swagger UI uses an inline initialization script; relax CSP only for this documentation route.
-app.use('/api-docs', (req, res, next) => {
-  res.removeHeader('Content-Security-Policy');
-  next();
-});
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openapiSpec));
+const apiDocsEnabled = process.env.API_DOCS_ENABLED === 'true' || process.env.NODE_ENV !== 'production';
+if (apiDocsEnabled) {
+  app.get('/openapi.json', (req, res) => res.json(openapiSpec));
+  // Swagger UI uses an inline initialization script; relax CSP only when docs are explicitly enabled.
+  app.use('/api-docs', (req, res, next) => {
+    res.removeHeader('Content-Security-Policy');
+    next();
+  });
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openapiSpec));
+}
 
 app.use('/api/auth', createAuthRouter(pool));
 app.use('/api', createSubscriptionRouter(pool, bookingTokens));
@@ -215,10 +219,10 @@ app.post(
          RETURNING id, name, email, phone, created_at`,
         [name.trim(), normalizedEmail, normalizedPhone]
       );
-      return res.status(201).json({ customer: result.rows[0] });
+      return res.status(202).json({ message: 'If this request can be completed, you will receive further instructions.' });
     } catch (error) {
       if (error.code === '23505') {
-        return res.status(409).json({ error: 'A customer with this email already exists.' });
+        return res.status(202).json({ message: 'If this request can be completed, you will receive further instructions.' });
       }
       return next(error);
     }
