@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - run: npm audit --omit=dev
       - run: npm run db:migrate
       - run: npm run check
       - run: npm run test:postgres
