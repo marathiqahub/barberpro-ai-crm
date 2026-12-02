@@ -215,7 +215,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       method: 'POST',
       body: { name: 'Duplicate Customer', email: customerEmail }
     });
-    assert.equal(duplicateCustomer.status, 409);
+    assert.equal(duplicateCustomer.status, 202);\n    assert.deepEqual(duplicateCustomer.body, customer.body);
 
     // Create a separate customer identity for appointment booking.
     const bookingCustomer = await request('/api/auth/register', {
