@@ -46,6 +46,8 @@ services:
       - key: TOTP_ENCRYPTION_KEY
         sync: false
       - key: TOTP_REQUIRED_FOR_PRIVILEGED
+        value: "true"
+      - key: API_DOCS_ENABLED
         value: "false"
       - key: RESEND_API_KEY
         sync: false
