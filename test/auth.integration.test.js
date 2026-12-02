@@ -319,6 +319,40 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(secondStaffService.status, 201);
 
+    // A global ADMIN with membership in only the first shop must not administer
+    // the second shop's staff through path-based schedule/time-off/service routes.
+    const limitedAdminEmail = `limited-admin-${suffix}@example.test`;
+    const limitedAdminRegistration = await request('/api/auth/register', {
+      method: 'POST',
+      body: { name: 'Limited Shop Admin', email: limitedAdminEmail, password }
+    });
+    assert.equal(limitedAdminRegistration.status, 201);
+    await pool.query("UPDATE users SET role='ADMIN' WHERE id=$1", [limitedAdminRegistration.body.user.id]);
+    await pool.query(
+      "INSERT INTO shop_admin_members(shop_id,user_id,role) VALUES($1,$2,'SHOP_ADMIN')",
+      [shopId, limitedAdminRegistration.body.user.id]
+    );
+    const limitedAdminLogin = await request('/api/auth/login', {
+      method: 'POST',
+      body: { email: limitedAdminEmail, password }
+    });
+    assert.equal(limitedAdminLogin.status, 200);
+    for (const [method, route, body] of [
+      ['GET', `/api/staff/${secondStaffId}/hours`],
+      ['POST', `/api/staff/${secondStaffId}/time-off`, { startsAt: new Date(Date.now()+86400000).toISOString(), endsAt: new Date(Date.now()+90000000).toISOString() }],
+      ['POST', `/api/staff/${secondStaffId}/services/${secondServiceId}`]
+    ]) {
+      const denied = await request(route, { method, token: limitedAdminEmail, body });
+      assert.equal(denied.status, 403, `cross-shop staff route must deny ${method} ${route}`);
+    }
+    for (const planId of [1, 9, 10]) {
+      const deniedPlanEdit = await request(`/api/admin/subscription-plans/${planId}`, {
+        method: 'PATCH', token: limitedAdminEmail,
+        body: { name: 'Unauthorized plan edit' }
+      });
+      assert.equal(deniedPlanEdit.status, 403, `non-platform admin must not edit plan ${planId}`);
+    }
+
     const shopList = await request('/api/admin/shops', { token: emailA });
     assert.equal(shopList.status, 200);
     assert.ok(shopList.body.shops.some(shop => String(shop.id) === String(shopId)));
