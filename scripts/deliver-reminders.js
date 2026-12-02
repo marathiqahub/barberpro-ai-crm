@@ -4,6 +4,7 @@ const {Pool}=require('pg');
 const {deliver}=require('../src/messaging/delivery');
 const {offerWaitlistEntry}=require('../src/routes/retentionRoutes');
 const {queueRebookingNudges}=require('../src/messaging/rebooking');
+const {rescheduleQuietHourMessages}=require('../src/messaging/quiet-hours');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:2});
 async function expireSubscriptionTrials(){
  const out=await pool.query("UPDATE shop_subscriptions SET status='EXPIRED',updated_at=NOW() WHERE status='TRIALING' AND trial_ends_at<=NOW() RETURNING id");
@@ -65,6 +66,7 @@ async function run(){
  await refillExpiredWaitlistOffers();
  await queueMissingAppointmentReminders();
  await queueRebookingAndReviewNudges();
+ await rescheduleQuietHourMessages(pool);
  const client=await pool.connect();let rows=[];
  try{
   await client.query('BEGIN');
