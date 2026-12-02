@@ -150,13 +150,16 @@ app.get('/health/ready', async (req, res) => {
   }
 });
 
-app.get('/openapi.json', (req, res) => res.json(openapiSpec));
-// Swagger UI uses an inline initialization script; relax CSP only for this documentation route.
-app.use('/api-docs', (req, res, next) => {
-  res.removeHeader('Content-Security-Policy');
-  next();
-});
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openapiSpec));
+const apiDocsEnabled = process.env.API_DOCS_ENABLED === 'true' || process.env.NODE_ENV !== 'production';
+if (apiDocsEnabled) {
+  app.get('/openapi.json', (req, res) => res.json(openapiSpec));
+  // Swagger UI uses an inline initialization script; relax CSP only when docs are explicitly enabled.
+  app.use('/api-docs', (req, res, next) => {
+    res.removeHeader('Content-Security-Policy');
+    next();
+  });
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openapiSpec));
+}
 
 app.use('/api/auth', createAuthRouter(pool));
 app.use('/api', createSubscriptionRouter(pool, bookingTokens));
@@ -215,10 +218,10 @@ app.post(
          RETURNING id, name, email, phone, created_at`,
         [name.trim(), normalizedEmail, normalizedPhone]
       );
-      return res.status(201).json({ customer: result.rows[0] });
+      return res.status(202).json({ message: 'If this request can be completed, you will receive further instructions.' });
     } catch (error) {
       if (error.code === '23505') {
-        return res.status(409).json({ error: 'A customer with this email already exists.' });
+        return res.status(202).json({ message: 'If this request can be completed, you will receive further instructions.' });
       }
       return next(error);
     }
