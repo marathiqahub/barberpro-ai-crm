@@ -349,7 +349,7 @@ function createRetentionRouter(pool, tokens) {
     if(!x.rowCount)return s.status(404).json({error:'Completed appointment not found or feedback already submitted.'});
     // shop_appointment_policies is the owner-facing canonical policy source.
     // Never gate the public review opportunity on the customer's private rating.
-    const settings=await pool.query('SELECT google_review_url FROM shop_appointment_policies WHERE shop_id=$1',[x.rows[0].shop_id]);
+    const settings=await pool.query('SELECT google_review_url FROM shop_booking_policies WHERE shop_id=$1',[x.rows[0].shop_id]);
     const destination=reviewDestination(rating,settings.rows[0]?.google_review_url||null);
     s.status(201).json({feedback:x.rows[0],...destination});
   }));
