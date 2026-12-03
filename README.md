@@ -243,3 +243,8 @@ Use `npm run db:backup` with `DATABASE_URL` set to create a private custom-forma
 ## Platform administrator console
 
 The dedicated global operations console is available at `/platform-admin.html` for accounts with an active `platform_admin_members` membership. It provides platform-wide shop, subscription and plan visibility plus shop activation controls. See [docs/platform-admin-console.md](docs/platform-admin-console.md) for access requirements and API details.
+
+
+## Shop white-label branding
+
+Shop admins can manage their shop logo and shared dashboard background for customer, barber, front-desk and shop-admin workspaces. See [docs/shop-white-label-branding.md](docs/shop-white-label-branding.md) for the workflow, API and migration details. The feature uses migration `038_shop_branding.sql`.
