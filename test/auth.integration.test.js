@@ -641,16 +641,16 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(customerAiDenied.status, 403);
 
-    const noShowPolicy=await request(\`/api/admin/shops/\${shopId}/booking-policy\`,{
+    const noShowPolicy=await request(`/api/admin/shops/\${shopId}/booking-policy`,{
       method:'PUT',token:emailA,
       body:{depositEnabled:false,depositType:'FIXED',depositValue:0,cancellationNoticeHours:24,
         noShowFeePaise:500,reviewRequestsEnabled:false,noShowAutoMarkEnabled:true,noShowGraceMinutes:15}
     });
     assert.equal(noShowPolicy.status,200);
     const pastAppointment=await pool.query(
-      \`INSERT INTO appointments(shop_id,staff_id,service_id,customer_id,starts_at,ends_at,status,customer_notes)
+      `INSERT INTO appointments(shop_id,staff_id,service_id,customer_id,starts_at,ends_at,status,customer_notes)
        VALUES($1,$2,$3,$4,NOW()-INTERVAL '30 minutes',NOW()-INTERVAL '10 minutes','BOOKED','Automatic no-show integration')
-       RETURNING id\`,
+       RETURNING id`,
       [shopId,staffId,serviceId,bookingCustomer.body.user.id]
     );
     const markedNoShows=await markNoShows(pool);
