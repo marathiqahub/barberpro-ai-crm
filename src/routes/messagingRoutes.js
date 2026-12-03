@@ -56,6 +56,17 @@ function createMessagingRouter(pool,tokens){
   if(!payload)return s.status(400).type('html').send('<p>This unsubscribe link is invalid or expired.</p>');
   s.set('Cache-Control','no-store').type('html').send('<!doctype html><html><body><h1>Unsubscribe from BarberPro emails</h1><p>Confirm to stop marketing emails from this shop.</p><form method="post" action="/api/public/unsubscribe/email"><input type="hidden" name="token" value="'+xmlEscape(q.params.token)+'"><button type="submit">Unsubscribe</button></form></body></html>');
  }));
+ r.post('/public/unsubscribe/email/:token',wrap(async(q,s)=>{
+  const payload=verifyUnsubscribeToken(q.params.token,process.env.MESSAGE_UNSUBSCRIBE_SECRET);
+  if(!payload)return s.sendStatus(400);
+  await recordOptOut(pool,{shopId:payload.shopId,channel:'EMAIL',destination:payload.destination,source:'EMAIL_UNSUBSCRIBE_ONE_CLICK'});
+  await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW()
+   WHERE shop_id=$1 AND channel='EMAIL' AND lower(trim(destination))=lower(trim($2))`,[payload.shopId,payload.destination]);
+  await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL
+   WHERE r.shop_id=$1 AND r.channel='EMAIL' AND r.status IN('PENDING','PROCESSING')
+   AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND lower(trim(COALESCE(u.email,'')))=lower(trim($2)))`,[payload.shopId,payload.destination]);
+  s.status(200).type('text/plain').send('Unsubscribed');
+ }));
  r.post('/public/unsubscribe/email',express.urlencoded({extended:false,limit:'8kb'}),wrap(async(q,s)=>{
   const payload=emailUnsubscribe(q);
   if(!payload)return s.status(400).type('html').send('<p>This unsubscribe link is invalid or expired.</p>');
