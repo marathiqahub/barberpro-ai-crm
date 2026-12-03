@@ -85,7 +85,7 @@ services:
     region: singapore
     plan: starter
     dockerfilePath: ./Dockerfile
-    dockerCommand: npm run reminders:deliver
+    dockerCommand: npm run reminders:deliver && npm run no-shows:process
     schedule: "* * * * *"
     envVars:
       - key: NODE_ENV

@@ -31,24 +31,19 @@ function createRetentionRouter(pool, tokens) {
   r.get('/admin/shops/:shopId/booking-policy',...admin,wrap(async(q,s)=>{
     const shop=id(q.params.shopId); if(!shop)return s.status(400).json({error:'Invalid shop id.'});
     const x=await pool.query('SELECT * FROM shop_booking_policies WHERE shop_id=$1',[shop]);
-    s.json({policy:x.rows[0]||{shop_id:shop,deposit_enabled:false,deposit_type:'FIXED',deposit_value:0,cancellation_notice_hours:24,no_show_fee_paise:0,review_requests_enabled:false}});
+    s.json({policy:x.rows[0]||{shop_id:shop,deposit_enabled:false,deposit_type:'FIXED',deposit_value:0,cancellation_notice_hours:24,no_show_fee_paise:0,no_show_auto_mark_enabled:false,no_show_grace_minutes:15,review_requests_enabled:false}});
   }));
   r.put('/admin/shops/:shopId/booking-policy',...admin,wrap(async(q,s)=>{
-    const shop=id(q.params.shopId),b=q.body||{};
+    const shop=id(q.params.shopId),b=q.body||{},hasNoShowAutomation=Object.prototype.hasOwnProperty.call(b,'noShowAutoMarkEnabled')||Object.prototype.hasOwnProperty.call(b,'noShowGraceMinutes');
     if(!shop||typeof b.depositEnabled!=='boolean'||!['FIXED','PERCENT'].includes(b.depositType||'FIXED')||
       !Number.isSafeInteger(b.depositValue??0)||(b.depositValue??0)<0||(b.depositEnabled&&(b.depositValue??0)<100)||
       !Number.isInteger(b.cancellationNoticeHours??24)||(b.cancellationNoticeHours??24)<0||(b.cancellationNoticeHours??24)>720||
       !Number.isSafeInteger(b.noShowFeePaise??0)||(b.noShowFeePaise??0)<0||
       typeof (b.reviewRequestsEnabled??false)!=='boolean'||!validHttps(b.googleReviewUrl)||
-      (b.depositType==='PERCENT'&&(b.depositValue??0)>10000))
+      (b.depositType==='PERCENT'&&(b.depositValue??0)>10000)||
+      (hasNoShowAutomation&&(typeof b.noShowAutoMarkEnabled!=='boolean'||!Number.isInteger(b.noShowGraceMinutes)||b.noShowGraceMinutes<0||b.noShowGraceMinutes>240)))
       return s.status(400).json({error:'Invalid deposit, cancellation, no-show or review policy values.'});
-    const x=await pool.query(`INSERT INTO shop_booking_policies(shop_id,deposit_enabled,deposit_type,deposit_value,cancellation_notice_hours,no_show_fee_paise,policy_text,google_review_url,review_requests_enabled,updated_by,updated_at)
-      SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW() FROM shops WHERE id=$1 AND is_active=TRUE
-      ON CONFLICT(shop_id) DO UPDATE SET deposit_enabled=EXCLUDED.deposit_enabled,deposit_type=EXCLUDED.deposit_type,deposit_value=EXCLUDED.deposit_value,
-      cancellation_notice_hours=EXCLUDED.cancellation_notice_hours,no_show_fee_paise=EXCLUDED.no_show_fee_paise,policy_text=EXCLUDED.policy_text,
-      google_review_url=EXCLUDED.google_review_url,review_requests_enabled=EXCLUDED.review_requests_enabled,updated_by=EXCLUDED.updated_by,updated_at=NOW()
-      RETURNING *`,[shop,b.depositEnabled,b.depositType||'FIXED',b.depositValue??0,b.cancellationNoticeHours??24,b.noShowFeePaise??0,
-      typeof b.policyText==='string'?b.policyText.slice(0,2000):null,b.googleReviewUrl||null,b.reviewRequestsEnabled??false,q.user.id]);
+    const x=await pool.query('INSERT INTO shop_booking_policies(shop_id,deposit_enabled,deposit_type,deposit_value,cancellation_notice_hours,no_show_fee_paise,policy_text,google_review_url,review_requests_enabled,updated_by,no_show_auto_mark_enabled,no_show_grace_minutes,updated_at) SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW() FROM shops WHERE id=$1 AND is_active=TRUE ON CONFLICT(shop_id) DO UPDATE SET deposit_enabled=EXCLUDED.deposit_enabled,deposit_type=EXCLUDED.deposit_type,deposit_value=EXCLUDED.deposit_value,cancellation_notice_hours=EXCLUDED.cancellation_notice_hours,no_show_fee_paise=EXCLUDED.no_show_fee_paise,policy_text=EXCLUDED.policy_text,google_review_url=EXCLUDED.google_review_url,review_requests_enabled=EXCLUDED.review_requests_enabled,no_show_auto_mark_enabled=CASE WHEN $13::boolean THEN EXCLUDED.no_show_auto_mark_enabled ELSE shop_booking_policies.no_show_auto_mark_enabled END,no_show_grace_minutes=CASE WHEN $13::boolean THEN EXCLUDED.no_show_grace_minutes ELSE shop_booking_policies.no_show_grace_minutes END,updated_by=EXCLUDED.updated_by,updated_at=NOW() RETURNING *',[shop,b.depositEnabled,b.depositType||'FIXED',b.depositValue??0,b.cancellationNoticeHours??24,b.noShowFeePaise??0,typeof b.policyText==='string'?b.policyText.slice(0,2000):null,b.googleReviewUrl||null,b.reviewRequestsEnabled??false,q.user.id,b.noShowAutoMarkEnabled??false,b.noShowGraceMinutes??15,hasNoShowAutomation]);
     if(!x.rowCount)return s.status(404).json({error:'Active shop not found.'});
     await audit(pool,shop,q.user.id,'BOOKING_POLICY_UPDATED','booking_policy',shop);
     s.json({policy:x.rows[0]});

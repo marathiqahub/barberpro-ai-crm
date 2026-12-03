@@ -15,7 +15,8 @@
     "test": "node --test",
     "check": "node scripts/check-syntax.js",
     "test:postgres": "node scripts/require-postgres-tests.js",
-    "db:preview:036": "bash scripts/preview-migration-036.sh"
+    "db:preview:036": "bash scripts/preview-migration-036.sh",
+    "no-shows:process": "node scripts/mark-no-shows.js"
   },
   "engines": {
     "node": ">=20"

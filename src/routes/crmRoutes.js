@@ -4,11 +4,13 @@ const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared } 
 const { deliver } = require('../messaging/delivery');
 const { isOptedOut } = require('../messaging/consent');
 const { createUnsubscribeToken } = require('../messaging/unsubscribe');
+const { redeemLoyaltyPoints } = require('../loyalty/transactions');
 
 function createCrmRouter(pool, tokenService) {
   const router = express.Router();
   const { authenticate, requireRole } = createAuthMiddleware(pool, tokenService);
   const admin = [authenticate, requireRole('ADMIN')];
+  const customer = [authenticate, requireRole('CUSTOMER')];
   const asyncRoute = handler => (req,res,next) => Promise.resolve(handler(req,res,next)).catch(next);
   const id = value => /^[1-9]\d*$/.test(String(value)) ? Number(value) : null;
 
@@ -16,6 +18,58 @@ function createCrmRouter(pool, tokenService) {
     const result = await pool.query('SELECT id FROM shops WHERE id=$1 AND is_active=TRUE',[shopId]);
     return result.rowCount > 0;
   }
+
+
+  router.get('/admin/shops/:shopId/loyalty-policy', ...admin, asyncRoute(async(req,res)=>{
+    const shopId=id(req.params.shopId);
+    if(!shopId)return res.status(400).json({error:'Invalid shop id.'});
+    const result=await pool.query('SELECT enabled,points_per_100_rupees,redeem_paise_per_point,max_redemption_percent,updated_at FROM shop_loyalty_settings WHERE shop_id=$1',[shopId]);
+    res.json({policy:result.rows[0]||{enabled:false,points_per_100_rupees:1,redeem_paise_per_point:100,max_redemption_percent:50}});
+  }));
+
+  router.put('/admin/shops/:shopId/loyalty-policy', ...admin, asyncRoute(async(req,res)=>{
+    const shopId=id(req.params.shopId),b=req.body||{};
+    if(!shopId||typeof b.enabled!=='boolean'||
+       !Number.isInteger(b.pointsPer100Rupees)||b.pointsPer100Rupees<0||b.pointsPer100Rupees>10000||
+       !Number.isInteger(b.redeemPaisePerPoint)||b.redeemPaisePerPoint<0||b.redeemPaisePerPoint>100000||
+       !Number.isInteger(b.maxRedemptionPercent)||b.maxRedemptionPercent<1||b.maxRedemptionPercent>100)
+      return res.status(400).json({error:'Provide enabled, points per ₹100, paise per redeem point and a redemption percentage from 1 to 100.'});
+    if(!await activeShop(shopId))return res.status(404).json({error:'Active shop not found.'});
+    const result=await pool.query(
+      `INSERT INTO shop_loyalty_settings(shop_id,enabled,points_per_100_rupees,redeem_paise_per_point,max_redemption_percent,updated_by,updated_at)
+       VALUES($1,$2,$3,$4,$5,$6,NOW())
+       ON CONFLICT(shop_id) DO UPDATE SET enabled=EXCLUDED.enabled,
+        points_per_100_rupees=EXCLUDED.points_per_100_rupees,
+        redeem_paise_per_point=EXCLUDED.redeem_paise_per_point,
+        max_redemption_percent=EXCLUDED.max_redemption_percent,
+        updated_by=EXCLUDED.updated_by,updated_at=NOW()
+       RETURNING enabled,points_per_100_rupees,redeem_paise_per_point,max_redemption_percent,updated_at`,
+      [shopId,b.enabled,b.pointsPer100Rupees,b.redeemPaisePerPoint,b.maxRedemptionPercent,req.user.id]);
+    res.json({policy:result.rows[0]});
+  }));
+
+  router.post('/customer/appointments/:appointmentId/loyalty-redemption', ...customer, asyncRoute(async(req,res)=>{
+    const appointmentId=id(req.params.appointmentId),points=req.body?.points;
+    if(!appointmentId||!Number.isSafeInteger(points)||points<1)
+      return res.status(400).json({error:'Provide a valid appointment and positive whole points amount.'});
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const appointment=await client.query('SELECT shop_id FROM appointments WHERE id=$1 AND customer_id=$2',[appointmentId,req.user.id]);
+      if(!appointment.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Appointment not found for this customer.'});}
+      const result=await redeemLoyaltyPoints(client,{
+        shopId:Number(appointment.rows[0].shop_id),customerId:Number(req.user.id),
+        appointmentId,points,createdBy:req.user.id
+      });
+      await client.query('COMMIT');
+      res.status(201).json({redemption:result});
+    }catch(error){
+      await client.query('ROLLBACK');
+      if(['APPOINTMENT_NOT_FOUND','ALREADY_REDEEMED','CHECKOUT_ALREADY_PAID','LOYALTY_DISABLED','INSUFFICIENT_POINTS','REDEMPTION_LIMIT'].includes(error.code))
+        return res.status(409).json({error:error.message,code:error.code});
+      throw error;
+    }finally{client.release();}
+  }));
 
   router.get('/admin/shops/:shopId/customers', ...admin, asyncRoute(async(req,res)=>{
     const shopId=id(req.params.shopId), search=typeof req.query.search==='string'?req.query.search.trim().slice(0,100):'';
