@@ -1,10 +1,72 @@
 'use strict';
 const express=require('express');
+const crypto=require('node:crypto');
 const {createAuthMiddleware}=require('../auth/middleware');
 const {recordOptOut,clearOptOut}=require('../messaging/consent');
+const {verifyUnsubscribeToken}=require('../messaging/unsubscribe');
 function createMessagingRouter(pool,tokens){
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokens),admin=[authenticate,requireRole('ADMIN')],signed=[authenticate];
  const wrap=fn=>(q,s,n)=>Promise.resolve(fn(q,s)).catch(n),id=v=>/^[1-9]\d*$/.test(String(v))?Number(v):null;
+
+ const xmlEscape=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));
+ const validTwilioSignature=q=>{
+  const secret=process.env.TWILIO_AUTH_TOKEN,provided=q.get('x-twilio-signature')||'';
+  if(!secret||!provided)return false;
+  const url=q.protocol+'://'+q.get('host')+q.originalUrl;
+  const data=Object.keys(q.body||{}).sort().reduce((value,key)=>value+key+String(q.body[key]),url);
+  const expected=crypto.createHmac('sha1',secret).update(data).digest('base64');
+  const a=Buffer.from(provided),b=Buffer.from(expected);
+  return a.length===b.length&&crypto.timingSafeEqual(a,b);
+ };
+ r.post('/webhooks/sms',express.urlencoded({extended:false,limit:'16kb'}),wrap(async(q,s)=>{
+  if(!validTwilioSignature(q))return s.sendStatus(403);
+  const from=String(q.body?.From||'').trim(),toDigits=String(q.body?.To||'').replace(/\\D/g,'');
+  const body=String(q.body?.Body||'').trim().toUpperCase();
+  if(!from||!toDigits)return s.sendStatus(400);
+  const shop=await pool.query(`SELECT sh.id,sh.name FROM shops sh
+    JOIN shop_messaging_settings m ON m.shop_id=sh.id
+    WHERE regexp_replace(COALESCE(m.sms_from,''),'[^0-9]','','g')=$1 AND sh.is_active=TRUE`,[toDigits]);
+  if(!shop.rowCount)return s.sendStatus(404);
+  const shopId=shop.rows[0].id,fromDigits=from.replace(/\\D/g,'');
+  let reply='Reply STOP to unsubscribe from SMS messages from '+shop.rows[0].name+'.';
+  if(/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)$/.test(body)){
+   await recordOptOut(pool,{shopId,channel:'SMS',destination:from,source:'TWILIO_KEYWORD'});
+   await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW()
+    WHERE shop_id=$1 AND channel='SMS' AND regexp_replace(destination,'[^0-9]','','g')=$2`,[shopId,fromDigits]);
+   await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL
+    WHERE r.shop_id=$1 AND r.channel='SMS' AND r.status IN('PENDING','PROCESSING')
+    AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g')=$2)`,[shopId,fromDigits]);
+   reply='You have been unsubscribed from SMS messages from '+shop.rows[0].name+'.';
+  }else if(/^(START|UNSTOP)$/.test(body)){
+   await clearOptOut(pool,{shopId,channel:'SMS',destination:from});
+   const customer=await pool.query(`SELECT id FROM users WHERE role='CUSTOMER' AND is_active=TRUE
+    AND regexp_replace(COALESCE(phone,''),'[^0-9]','','g')=$1 ORDER BY id LIMIT 1`,[fromDigits]);
+   if(customer.rowCount){
+    await pool.query(`INSERT INTO shop_message_consents(shop_id,customer_id,channel,destination,consent,consent_source,consented_at,revoked_at)
+     VALUES($1,$2,'SMS',$3,TRUE,'TWILIO_START_KEYWORD',NOW(),NULL)
+     ON CONFLICT(shop_id,customer_id,channel,destination) DO UPDATE SET consent=TRUE,consent_source='TWILIO_START_KEYWORD',consented_at=NOW(),revoked_at=NULL`,[shopId,customer.rows[0].id,from]);
+   }
+   reply='You have been resubscribed to SMS messages from '+shop.rows[0].name+'.';
+  }
+  s.status(200).type('text/xml').send('<Response><Message>'+xmlEscape(reply)+'</Message></Response>');
+ }));
+ const emailUnsubscribe=q=>verifyUnsubscribeToken(q.method==='GET'?q.params.token:q.body?.token,process.env.MESSAGE_UNSUBSCRIBE_SECRET);
+ r.get('/public/unsubscribe/email/:token',wrap(async(q,s)=>{
+  const payload=emailUnsubscribe(q);
+  if(!payload)return s.status(400).type('html').send('<p>This unsubscribe link is invalid or expired.</p>');
+  s.set('Cache-Control','no-store').type('html').send('<!doctype html><html><body><h1>Unsubscribe from BarberPro emails</h1><p>Confirm to stop marketing emails from this shop.</p><form method="post" action="/api/public/unsubscribe/email"><input type="hidden" name="token" value="'+xmlEscape(q.params.token)+'"><button type="submit">Unsubscribe</button></form></body></html>');
+ }));
+ r.post('/public/unsubscribe/email',express.urlencoded({extended:false,limit:'8kb'}),wrap(async(q,s)=>{
+  const payload=emailUnsubscribe(q);
+  if(!payload)return s.status(400).type('html').send('<p>This unsubscribe link is invalid or expired.</p>');
+  await recordOptOut(pool,{shopId:payload.shopId,channel:'EMAIL',destination:payload.destination,source:'EMAIL_UNSUBSCRIBE_LINK'});
+  await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW()
+   WHERE shop_id=$1 AND channel='EMAIL' AND lower(trim(destination))=lower(trim($2))`,[payload.shopId,payload.destination]);
+  await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL
+   WHERE r.shop_id=$1 AND r.channel='EMAIL' AND r.status IN('PENDING','PROCESSING')
+   AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND lower(trim(COALESCE(u.email,'')))=lower(trim($2)))`,[payload.shopId,payload.destination]);
+  s.set('Cache-Control','no-store').type('html').send('<!doctype html><html><body><h1>You are unsubscribed</h1><p>Marketing emails from this shop have been stopped.</p></body></html>');
+ }));
  const validQuietTime=v=>v==null||v===''||(typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v));
  r.put('/admin/shops/:shopId/messaging-settings',...admin,wrap(async(q,s)=>{const shop=id(q.params.shopId),b=q.body||{},hasQuietStart=Object.prototype.hasOwnProperty.call(b,'quietHoursStart'),hasQuietEnd=Object.prototype.hasOwnProperty.call(b,'quietHoursEnd'),quietHoursProvided=hasQuietStart&&hasQuietEnd,quietStart=b.quietHoursStart||null,quietEnd=b.quietHoursEnd||null;if(!shop||!Array.isArray(b.enabledChannels)||b.enabledChannels.some(x=>!['EMAIL','SMS','WHATSAPP','IN_APP'].includes(x))||hasQuietStart!==hasQuietEnd||!validQuietTime(quietStart)||!validQuietTime(quietEnd)||((quietStart===null)!==(quietEnd===null))||(quietStart&&quietStart===quietEnd))return s.status(400).json({error:'Provide valid enabled channels and either both quiet-hour times (HH:MM) or neither.'});
  const out=await pool.query(`INSERT INTO shop_messaging_settings(shop_id,email_provider,sms_provider,whatsapp_provider,sender_email,sender_name,sms_from,whatsapp_phone_number_id,whatsapp_business_account_id,enabled_channels,quiet_hours_start,quiet_hours_end,updated_by,updated_at)
