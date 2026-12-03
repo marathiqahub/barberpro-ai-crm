@@ -23,6 +23,7 @@ const { createWhatsAppAutomationRouter } = require('./routes/whatsappAutomationR
 const { createRetentionRouter } = require('./routes/retentionRoutes');
 const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
+const { createPlatformAdminRouter } = require('./routes/platformAdminRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
 const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
@@ -164,6 +165,7 @@ if (apiDocsEnabled) {
 
 app.use('/api/auth', createAuthRouter(pool));
 app.use('/api', createSubscriptionRouter(pool, bookingTokens));
+app.use('/api/platform-admin', createPlatformAdminRouter(pool, bookingTokens));
 app.use('/api/operator', createOperatorRouter(pool));
 app.use('/api', createBookingRouter(pool, bookingTokens));
 app.use('/api', createDashboardRouter(pool, bookingTokens));

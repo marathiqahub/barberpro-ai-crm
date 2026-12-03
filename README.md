@@ -238,3 +238,8 @@ Subscription endpoints, shop-scoped SHOP_OWNER/BILLING_ADMIN memberships, signed
 ### Database backup and restore drill
 
 Use `npm run db:backup` with `DATABASE_URL` set to create a private custom-format `pg_dump` and SHA-256 checksum. Test restoration only into a separate disposable database with `RESTORE_DATABASE_URL` and `BACKUP_FILE` set using `npm run db:restore:test`. The restore script refuses to target the same URL as `DATABASE_URL`. Store backups encrypted and off-host, restrict access, define retention, and record periodic isolated restore drills. Never run the restore script against production.
+
+
+## Platform administrator console
+
+The dedicated global operations console is available at `/platform-admin.html` for accounts with an active `platform_admin_members` membership. It provides platform-wide shop, subscription and plan visibility plus shop activation controls. See [docs/platform-admin-console.md](docs/platform-admin-console.md) for access requirements and API details.
