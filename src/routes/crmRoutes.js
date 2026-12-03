@@ -194,10 +194,10 @@ function createCrmRouter(pool, tokenService) {
         const unsubscribeToken=campaign.channel==='EMAIL'?createUnsubscribeToken({
           shopId,destination:row.destination,expiresAt:Date.now()+365*24*60*60*1000
         },process.env.MESSAGE_UNSUBSCRIBE_SECRET):null;
-        const unsubscribeUrl=unsubscribeToken?process.env.APP_BASE_URL.replace(/\\/$/,'')+'/api/public/unsubscribe/email/'+unsubscribeToken:null;
+        const unsubscribeUrl=unsubscribeToken?process.env.APP_BASE_URL.replace(/\/$/,'')+'/api/public/unsubscribe/email/'+unsubscribeToken:null;
         const escapeHtml=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
         const messageBody=campaign.channel==='EMAIL'
-          ?'<div>'+escapeHtml(campaign.message).replace(/\\r?\\n/g,'<br>')+'</div><p><a href="'+unsubscribeUrl+'">Unsubscribe</a></p>'
+          ?'<div>'+escapeHtml(campaign.message).replace(/\r?\n/g,'<br>')+'</div><p><a href="'+unsubscribeUrl+'">Unsubscribe</a></p>'
           :campaign.message;
         const result=await deliver(campaign.channel,row.destination,
           {subject:campaign.subject||undefined,body:messageBody,headers:unsubscribeUrl?{
