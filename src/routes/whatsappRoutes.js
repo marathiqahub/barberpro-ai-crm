@@ -19,13 +19,13 @@ function createWhatsAppRouter(pool,options={}){
    const saved=await pool.query('INSERT INTO shop_whatsapp_inbound_messages(provider_message_id,sender,phone_number_id,payload) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(provider_message_id) DO NOTHING RETURNING id',[messageId,msg.from,phoneId,JSON.stringify(msg)]);
    if(!saved.rowCount)continue;
    const shop=await pool.query('SELECT s.id,s.name,m.whatsapp_phone_number_id FROM shops s JOIN shop_messaging_settings m ON m.shop_id=s.id WHERE m.whatsapp_phone_number_id=$1 AND s.is_active=TRUE',[phoneId]);
-   if(!shop.rowCount)continue;const shopId=shop.rows[0].id;let body=String(msg.text?.body||'').trim();if(msg.type==='interactive'){const reply=msg.interactive?.button_reply?.id||msg.interactive?.list_reply?.id||'';const match=String(reply).match(/^(confirm|cancel)[_:-](\\d+)$/i);if(match)body=match[1].toUpperCase()+' '+match[2];}
+   if(!shop.rowCount)continue;const shopId=shop.rows[0].id;let body=String(msg.text?.body||'').trim();if(msg.type==='interactive'){const reply=msg.interactive?.button_reply?.id||msg.interactive?.list_reply?.id||'';const match=String(reply).match(/^(confirm|cancel)[_:-](\d+)$/i);if(match)body=match[1].toUpperCase()+' '+match[2];}
    const user=await pool.query("SELECT id FROM users WHERE regexp_replace(COALESCE(phone,''),'[^0-9]','','g')=$1 AND role='CUSTOMER' AND is_active=TRUE AND phone_verified_at IS NOT NULL LIMIT 1",[msg.from.replace(/\D/g,'')]);
    let reply='Welcome to '+shop.rows[0].name+'! Reply SERVICES to see services and prices. To request a booking, reply BOOK <service-id> <staff-id> <YYYY-MM-DDTHH:MM:SS+05:30>.';
    const optOut=/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)$/i.test(body);
-   const command=body.match(/^(CONFIRM|CANCEL)\\s+(\\d+)$/i);
+   const command=body.match(/^(CONFIRM|CANCEL)\s+(\d+)$/i);
    if(optOut){
-    const digits=String(msg.from).replace(/\\D/g,'');
+    const digits=String(msg.from).replace(/\D/g,'');
     await recordOptOut(pool,{shopId,channel:'WHATSAPP',destination:msg.from,source:'WHATSAPP_KEYWORD'});
     await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW() WHERE shop_id=$1 AND channel='WHATSAPP' AND regexp_replace(destination,'[^0-9]','','g')=$2`,[shopId,digits]);
     await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL WHERE r.shop_id=$1 AND r.channel='WHATSAPP' AND r.status IN('PENDING','PROCESSING') AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g')=$2)`,[shopId,digits]);
@@ -44,8 +44,8 @@ function createWhatsAppRouter(pool,options={}){
      else reply='That booking could not be cancelled. Please check the booking in the app or contact the shop.';
     }
    }
-   else if(/^(ACCEPT|DECLINE)\\s+\\d+$/i.test(body)){
-    const m=body.match(/^(ACCEPT|DECLINE)\\s+(\\d+)$/i);
+   else if(/^(ACCEPT|DECLINE)\s+\d+$/i.test(body)){
+    const m=body.match(/^(ACCEPT|DECLINE)\s+(\d+)$/i);
     if(!user.rowCount)reply='Please sign in and verify this WhatsApp number before responding to a waitlist offer.';
     else if(m[1].toUpperCase()==='DECLINE'){
      const declined=await pool.query(`UPDATE shop_waitlist_entries SET status='CANCELLED',updated_at=NOW()
@@ -74,8 +74,8 @@ function createWhatsAppRouter(pool,options={}){
      }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     }
    }
-   else if(/^RATE\\s+[1-5]\\s+\\d+/i.test(body)){
-    const m=body.match(/^RATE\\s+([1-5])\\s+(\\d+)(?:\\s+([\\s\\S]{1,1000}))?$/i);
+   else if(/^RATE\s+[1-5]\s+\d+/i.test(body)){
+    const m=body.match(/^RATE\s+([1-5])\s+(\d+)(?:\s+([\s\\S]{1,1000}))?$/i);
     if(!m||!user.rowCount)reply='Please sign in and verify this WhatsApp number before leaving feedback.';
     else{
      const feedback=await pool.query(`INSERT INTO shop_customer_feedback(shop_id,customer_id,appointment_id,rating,comment)
