@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101613">
+  <title>BarberPro — Platform Admin</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/palette.css">
+  <style>
+    .platform-shell{max-width:1440px;margin:34px auto;padding:0 24px 56px}
+    .platform-head{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:26px}
+    .platform-head h1{font-size:clamp(32px,5vw,48px);margin:5px 0;letter-spacing:-2px}
+    .platform-head p{color:#9eada2;margin:0}
+    .platform-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:20px 0}
+    .platform-kpi{padding:18px;border:1px solid #ffffff18;border-radius:14px;background:#19231d}
+    .platform-kpi span{display:block;color:#9eada2;font-size:12px}
+    .platform-kpi strong{display:block;font-size:28px;margin-top:8px}
+    .platform-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .platform-table{overflow:auto}
+    .platform-table table{min-width:760px}
+    .platform-pill{display:inline-block;padding:5px 8px;border-radius:999px;background:#2b3b30;color:#c4e3a5;font-size:11px}
+    .platform-pill.off{background:#422b2b;color:#ffc3b7}
+    .platform-actions button{padding:7px 10px;border-radius:7px;background:#2b3b30;color:#d5e7d0;font-size:12px}
+    .platform-error{padding:14px;border-radius:10px;background:#422b2b;color:#ffc3b7;margin:14px 0}
+    .platform-muted{color:#9eada2}
+    @media(max-width:800px){.platform-columns{grid-template-columns:1fr}.platform-head{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<header class="top"><a class="brand" href="/app">✂ BarberPro <span>PLATFORM</span></a><nav><a href="/app">Shop workspace</a></nav><button id="platform-signout" class="ghost" type="button">Sign out</button></header>
+<main class="platform-shell">
+  <div class="platform-head"><div><p class="eyebrow">BARBERPRO / PLATFORM OPERATIONS</p><h1>Platform Admin</h1><p id="platform-user">Verifying platform administrator access…</p></div><button id="platform-refresh" class="primary" type="button">Refresh data</button></div>
+  <div id="platform-error" hidden class="platform-error" role="alert"></div>
+  <section id="platform-kpis" class="platform-kpis" aria-label="Platform overview"></section>
+  <div class="platform-columns">
+    <section class="panel"><h2>Subscription status</h2><div id="platform-status" class="list"><p class="platform-muted">Loading…</p></div></section>
+    <section class="panel"><h2>Subscription plans</h2><div id="platform-plans" class="list"><p class="platform-muted">Loading…</p></div></section>
+  </div>
+  <section class="panel"><h2>All shops <span class="platform-muted" id="platform-shop-count"></span></h2><div class="platform-table" id="platform-shops">Loading shops…</div></section>
+  <section class="panel"><h2>Recent subscriptions</h2><div class="platform-table" id="platform-subscriptions">Loading subscriptions…</div></section>
+  <p id="platform-notice" role="status" class="platform-muted"></p>
+</main>
+<script src="/platform-admin.js" defer></script>
+</body>
+</html>
