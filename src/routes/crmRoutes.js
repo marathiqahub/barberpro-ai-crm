@@ -187,7 +187,7 @@ function createCrmRouter(pool, tokenService) {
     for(const row of pending.rows){
       try{
         if(await isOptedOut(pool,{shopId,channel:campaign.channel,destination:row.destination})){
-          await pool.query(\`UPDATE shop_marketing_campaign_deliveries SET status='FAILED',error_message='OPTED_OUT',attempted_at=NOW(),updated_at=NOW() WHERE id=$1\`,[row.id]);
+          await pool.query(`UPDATE shop_marketing_campaign_deliveries SET status='FAILED',error_message='OPTED_OUT',attempted_at=NOW(),updated_at=NOW() WHERE id=$1`,[row.id]);
           failed++;
           continue;
         }
