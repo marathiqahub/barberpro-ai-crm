@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { createAuthMiddleware } = require('../auth/middleware');
+const { awardLoyaltyPoints } = require('../loyalty/transactions');
 
 function createPaymentRouter(pool, tokenService) {
   const router = express.Router();
@@ -38,7 +39,7 @@ function createPaymentRouter(pool, tokenService) {
     try {
       await client.query('BEGIN');
       const found = await client.query(
-        `SELECT a.id,a.customer_id,a.status,a.deposit_due_paise,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,sv.price
+        `SELECT a.id,a.customer_id,a.status,a.deposit_due_paise,a.deposit_paid_paise,a.no_show_fee_due_paise,a.no_show_fee_status,a.loyalty_discount_paise,sv.price
          FROM appointments a JOIN services sv ON sv.id=a.service_id
          WHERE a.id=$1 AND a.customer_id=$2 FOR UPDATE OF a`, [appointmentId, req.user.id]);
       if (!found.rowCount || (!['BOOKED','CONFIRMED','COMPLETED'].includes(found.rows[0].status) && !(found.rows[0].status==='NO_SHOW' && req.body?.paymentPurpose==='NO_SHOW_FEE'))) {
@@ -59,7 +60,7 @@ function createPaymentRouter(pool, tokenService) {
       const amountPaise = purpose === 'NO_SHOW_FEE' ? Number(found.rows[0].no_show_fee_due_paise) :
         purpose === 'BOOKING_DEPOSIT'
           ? Math.max(0,Number(found.rows[0].deposit_due_paise||0)-Number(found.rows[0].deposit_paid_paise||0))
-          : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0));
+          : Math.max(0,serviceAmountPaise-Number(found.rows[0].deposit_paid_paise||0)-Number(found.rows[0].loyalty_discount_paise||0));
       if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
         await client.query('ROLLBACK'); return res.status(400).json({ error: 'Appointment amount must be at least INR 1.' });
       }
@@ -110,6 +111,24 @@ function createPaymentRouter(pool, tokenService) {
     if (result.rows[0]?.status === 'CAPTURED') {
       if (result.rows[0].payment_purpose === 'BOOKING_DEPOSIT') await pool.query('UPDATE appointments SET deposit_paid_paise=GREATEST(deposit_paid_paise,$2),updated_at=NOW() WHERE id=$1',[result.rows[0].appointment_id,existing.rows[0].amount_paise]);
       if (result.rows[0].payment_purpose === 'APPOINTMENT') await pool.query('UPDATE appointments SET deposit_paid_paise=GREATEST(deposit_paid_paise,deposit_due_paise),updated_at=NOW() WHERE id=$1',[result.rows[0].appointment_id]);
+      if (result.rows[0].payment_purpose === 'APPOINTMENT') {
+        const client=await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await awardLoyaltyPoints(client,{
+            paymentId:Number(existing.rows[0].id),
+            appointmentId:Number(result.rows[0].appointment_id),
+            customerId:Number(req.user.id),
+            amountPaise:Number(existing.rows[0].amount_paise)
+          });
+          await client.query('COMMIT');
+        } catch(error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally {
+          client.release();
+        }
+      }
       if (result.rows[0].payment_purpose === 'NO_SHOW_FEE') await pool.query("UPDATE appointments SET no_show_fee_status='PAID',updated_at=NOW() WHERE id=$1",[result.rows[0].appointment_id]);
     }
     res.json({ payment: result.rows[0], providerStatus });
