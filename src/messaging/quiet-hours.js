@@ -21,6 +21,17 @@ async function rescheduleQuietHourMessages(db) {
       AND r.channel IN ('EMAIL','SMS','WHATSAPP')
       AND m.quiet_hours_start IS NOT NULL
       AND m.quiet_hours_end IS NOT NULL
+      AND r.scheduled_at < (
+        (
+          (NOW() AT TIME ZONE sh.timezone)::date
+          + CASE
+              WHEN m.quiet_hours_start > m.quiet_hours_end
+               AND (NOW() AT TIME ZONE sh.timezone)::time >= m.quiet_hours_start
+              THEN 1 ELSE 0
+            END
+          + m.quiet_hours_end
+        ) AT TIME ZONE sh.timezone
+      )
       AND CASE
         WHEN m.quiet_hours_start < m.quiet_hours_end THEN
           (NOW() AT TIME ZONE sh.timezone)::time >= m.quiet_hours_start

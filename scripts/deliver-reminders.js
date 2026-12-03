@@ -5,6 +5,7 @@ const {deliver}=require('../src/messaging/delivery');
 const {offerWaitlistEntry}=require('../src/routes/retentionRoutes');
 const {queueRebookingNudges}=require('../src/messaging/rebooking');
 const {rescheduleQuietHourMessages}=require('../src/messaging/quiet-hours');
+const {isOptedOut}=require('../src/messaging/consent');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:2});
 async function expireSubscriptionTrials(){
  const out=await pool.query("UPDATE shop_subscriptions SET status='EXPIRED',updated_at=NOW() WHERE status='TRIALING' AND trial_ends_at<=NOW() RETURNING id");
@@ -94,6 +95,7 @@ async function run(){
    if(!row.enabled_channels?.includes(row.channel))throw Object.assign(new Error('This channel is not enabled for the shop'),{code:'CHANNEL_DISABLED'});
    if(row.channel!=='EMAIL'&&!row.phone_verified_at)throw Object.assign(new Error('Customer phone number is not verified'),{code:'PHONE_NOT_VERIFIED'});
    if(!destination)throw Object.assign(new Error('Customer has no destination for this channel'),{code:'NO_DESTINATION'});
+   if(await isOptedOut(pool,{shopId:row.shop_id,channel:row.channel,destination}))throw Object.assign(new Error('Customer has opted out of this channel'),{code:'OPTED_OUT'});
    {
     const consent=await pool.query(`SELECT 1 FROM shop_message_consents WHERE shop_id=$1 AND customer_id=$2 AND channel=$3 AND destination=$4 AND consent=TRUE AND revoked_at IS NULL`,[row.shop_id,row.customer_id,row.channel,destination]);
     if(!consent.rowCount)throw Object.assign(new Error('No active consent for this channel'),{code:'CONSENT_REQUIRED'});
