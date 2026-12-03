@@ -43,13 +43,6 @@ async function markNoShows(db) {
       WHERE c.consent=TRUE AND c.revoked_at IS NULL
         AND ((c.channel='EMAIL' AND c.destination=usr.email)
           OR (c.channel IN('SMS','WHATSAPP') AND c.destination=usr.phone))
-        AND NOT EXISTS (
-          SELECT 1 FROM shop_message_opt_outs o
-          WHERE o.shop_id=u.shop_id AND o.channel=c.channel
-            AND o.destination_normalized=CASE WHEN c.channel='EMAIL'
-              THEN lower(trim(c.destination))
-              ELSE regexp_replace(c.destination,'[^0-9]','','g') END
-        )
       ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
       RETURNING id
     )
