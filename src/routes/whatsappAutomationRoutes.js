@@ -2,6 +2,7 @@
 const express=require('express');
 const {createAuthMiddleware}=require('../auth/middleware');
 const {deliver}=require('../messaging/delivery');
+const {isOptedOut}=require('../messaging/consent');
 function createWhatsAppAutomationRouter(pool,tokens,options={}){
  const env=options.env||process.env,fetchImpl=options.fetchImpl||global.fetch;
  const r=express.Router(),{authenticate,requireRole}=createAuthMiddleware(pool,tokens),admin=[authenticate,requireRole('ADMIN')];
@@ -52,6 +53,7 @@ function createWhatsAppAutomationRouter(pool,tokens,options={}){
   if(!thread.rowCount)return s.status(404).json({error:'Conversation not found.'});
   if(thread.rows[0].status!=='HUMAN')return s.status(409).json({error:'Take over the conversation before sending a human reply.'});
   if(!thread.rows[0].whatsapp_phone_number_id||!thread.rows[0].enabled_channels.includes('WHATSAPP'))return s.status(409).json({error:'WhatsApp is not connected or enabled for this shop.'});
+  if(await isOptedOut(pool,{shopId,channel:'WHATSAPP',destination:thread.rows[0].sender}))return s.status(409).json({error:'This customer has opted out of WhatsApp messages.'});
   try{
    const sent=await deliver('WHATSAPP',thread.rows[0].sender,{body},env,fetchImpl,{provider:'META',phoneNumberId:thread.rows[0].whatsapp_phone_number_id,allowFreeform:true});
    const saved=await pool.query(`INSERT INTO shop_whatsapp_conversation_messages(conversation_id,direction,body,ai_generated,provider_message_id,delivery_status)
