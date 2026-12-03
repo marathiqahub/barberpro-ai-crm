@@ -9,7 +9,7 @@ function createCrmRouter(pool, tokenService) {
   const { authenticate, requireRole } = createAuthMiddleware(pool, tokenService);
   const admin = [authenticate, requireRole('ADMIN')];
   const asyncRoute = handler => (req,res,next) => Promise.resolve(handler(req,res,next)).catch(next);
-  const id = value => /^[1-9]\\d*$/.test(String(value)) ? Number(value) : null;
+  const id = value => /^[1-9]\d*$/.test(String(value)) ? Number(value) : null;
 
   async function activeShop(shopId) {
     const result = await pool.query('SELECT id FROM shops WHERE id=$1 AND is_active=TRUE',[shopId]);
