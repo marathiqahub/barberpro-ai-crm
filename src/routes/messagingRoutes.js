@@ -28,7 +28,7 @@ function createMessagingRouter(pool,tokens){
     WHERE regexp_replace(COALESCE(m.sms_from,''),'[^0-9]','','g')=$1 AND sh.is_active=TRUE`,[toDigits]);
   if(!shop.rowCount)return s.sendStatus(404);
   const shopId=shop.rows[0].id,fromDigits=from.replace(/\D/g,'');
-  let reply='Reply STOP to unsubscribe from SMS messages from '+shop.rows[0].name+'.';
+  let reply='';
   if(/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)$/.test(body)){
    await recordOptOut(pool,{shopId,channel:'SMS',destination:from,source:'TWILIO_KEYWORD'});
    await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW()
@@ -48,7 +48,7 @@ function createMessagingRouter(pool,tokens){
    }
    reply='You have been resubscribed to SMS messages from '+shop.rows[0].name+'.';
   }
-  s.status(200).type('text/xml').send('<Response><Message>'+xmlEscape(reply)+'</Message></Response>');
+  s.status(200).type('text/xml').send(reply?'<Response><Message>'+xmlEscape(reply)+'</Message></Response>':'<Response/>');
  }));
  const emailUnsubscribe=q=>verifyUnsubscribeToken(q.method==='GET'?q.params.token:q.body?.token,process.env.MESSAGE_UNSUBSCRIBE_SECRET);
  r.get('/public/unsubscribe/email/:token',wrap(async(q,s)=>{
