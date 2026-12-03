@@ -83,3 +83,20 @@ body:has(.customer-shell){background:#f7f3f5!important;color:#241b24!important}
 .admin-subsection[open]>summary{margin-bottom:14px}
 #bp-import-result{white-space:pre-line;line-height:1.55;margin-top:12px;color:#d9e6d9}
 @media(max-width:650px){.admin-panel-content{padding-top:14px}}
+
+/* Shop white-label branding controls and logo */
+:root{--bp-brand-accent:#c4e3a5;--bp-brand-primary:#c4e3a5}
+.bp-shop-logo{display:block;max-width:156px;max-height:44px;width:auto;height:auto;object-fit:contain}
+.customer-brand .bp-shop-logo{max-width:148px;max-height:42px}
+.bp-branding-panel{border-color:#ffffff2b}
+.bp-branding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin:18px 0}
+.bp-branding-grid>div{min-width:0;padding:16px;border:1px solid #ffffff20;border-radius:12px;background:#10181355}
+.bp-branding-grid h3{margin:0 0 8px;font-size:15px}
+.bp-branding-grid label{margin:12px 0}
+.bp-branding-grid input[type=color]{height:44px;padding:4px}
+.bp-branding-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:12px}
+.bp-branding-actions button{background:var(--bp-brand-accent);color:#172319;padding:10px 13px;border-radius:8px;font-weight:700}
+.bp-branding-actions .bp-secondary{background:#2b3b30;color:#d5e7d0}
+.primary{background:var(--bp-brand-primary)}
+.customer-shell .primary{background:var(--bp-brand-primary)!important;border-color:var(--bp-brand-primary)!important}
+@media(max-width:700px){.bp-branding-grid{grid-template-columns:1fr}.bp-shop-logo{max-width:112px;max-height:36px}}
