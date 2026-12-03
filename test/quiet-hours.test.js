@@ -15,6 +15,6 @@ test('quiet-hour scheduler defers pending messages using each shop timezone',asy
  assert.match(captured.sql,/quiet_hours_start < m\.quiet_hours_end/);
  assert.match(captured.sql,/quiet_hours_start > m\.quiet_hours_end/);
  assert.match(captured.sql,/r\.status = 'PENDING'/);
- assert.match(captured.sql,/r\\.scheduled_at </);
+ assert.match(captured.sql,/r\.scheduled_at </);
  assert.match(captured.sql,/RETURNING r\.id/);
 });
