@@ -207,9 +207,19 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       method: 'POST',
       body: { name: 'Legacy Customer', email: `  ${customerEmail.toUpperCase()}  `, phone: '+91 98765 43210' }
     });
-    assert.equal(customer.status, 201);
-    assert.equal(customer.body.customer.email, customerEmail);
-    assert.equal(customer.body.customer.phone, '+91 98765 43210');
+    // The public endpoint deliberately returns a generic 202 response for both
+    // new and duplicate addresses to avoid leaking whether a customer exists.
+    assert.equal(customer.status, 202);
+    assert.deepEqual(customer.body, {
+      message: 'If this request can be completed, you will receive further instructions.'
+    });
+    const storedCustomer = await pool.query(
+      'SELECT email, phone FROM customers WHERE email=$1',
+      [customerEmail]
+    );
+    assert.equal(storedCustomer.rowCount, 1);
+    assert.equal(storedCustomer.rows[0].email, customerEmail);
+    assert.equal(storedCustomer.rows[0].phone, '+91 98765 43210');
 
     const duplicateCustomer = await request('/api/customers', {
       method: 'POST',
