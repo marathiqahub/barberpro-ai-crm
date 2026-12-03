@@ -84,7 +84,7 @@ function createWhatsAppRouter(pool,options={}){
       ON CONFLICT(appointment_id,customer_id) DO NOTHING RETURNING id,rating`,
       [Number(m[2]),shopId,user.rows[0].id,Number(m[1]),m[3]||null]);
      if(!feedback.rowCount)reply='We could not match that completed visit or feedback was already received. Please contact the shop if you need help.';
-     else{const link=await pool.query('SELECT google_review_url FROM shop_appointment_policies WHERE shop_id=$1',[shopId]);const destination=reviewDestination(Number(m[1]),link.rows[0]?.google_review_url||null);reply=destination.googleReviewUrl?'Thank you for your feedback! You can also share your experience on Google: '+destination.googleReviewUrl:'Thank you for your feedback!';}
+     else{const link=await pool.query('SELECT google_review_url FROM shop_booking_policies WHERE shop_id=$1',[shopId]);const destination=reviewDestination(Number(m[1]),link.rows[0]?.google_review_url||null);reply=destination.googleReviewUrl?'Thank you for your feedback! You can also share your experience on Google: '+destination.googleReviewUrl:'Thank you for your feedback!';}
     }
    }
    else if(/^services$/i.test(body)){const services=await pool.query('SELECT id,name,price,duration_minutes FROM services WHERE shop_id=$1 AND is_active=TRUE ORDER BY name LIMIT 20',[shopId]);const barbers=await pool.query('SELECT id,display_name FROM shop_staff WHERE shop_id=$1 AND is_active=TRUE ORDER BY display_name',[shopId]);reply='Available services:\n'+services.rows.map(x=>x.id+'. '+x.name+' — ₹'+Number(x.price).toFixed(2)+' ('+x.duration_minutes+' min)').join('\n')+'\nBarbers:\n'+barbers.rows.map(x=>x.id+'. '+x.display_name).join('\n')+'\nSend SLOTS <service-id> <YYYY-MM-DD> to find live times.'}
