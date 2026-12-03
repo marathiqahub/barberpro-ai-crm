@@ -31,7 +31,7 @@ function createRetentionRouter(pool, tokens) {
   r.get('/admin/shops/:shopId/booking-policy',...admin,wrap(async(q,s)=>{
     const shop=id(q.params.shopId); if(!shop)return s.status(400).json({error:'Invalid shop id.'});
     const x=await pool.query('SELECT * FROM shop_booking_policies WHERE shop_id=$1',[shop]);
-    s.json({policy:x.rows[0]||{shop_id:shop,deposit_enabled:false,deposit_type:'FIXED',deposit_value:0,cancellation_notice_hours:24,no_show_fee_paise:0,review_requests_enabled:false}});
+    s.json({policy:x.rows[0]||{shop_id:shop,deposit_enabled:false,deposit_type:'FIXED',deposit_value:0,cancellation_notice_hours:24,no_show_fee_paise:0,no_show_auto_mark_enabled:false,no_show_grace_minutes:15,review_requests_enabled:false}});
   }));
   r.put('/admin/shops/:shopId/booking-policy',...admin,wrap(async(q,s)=>{
     const shop=id(q.params.shopId),b=q.body||{},hasNoShowAutomation=Object.prototype.hasOwnProperty.call(b,'noShowAutoMarkEnabled')||Object.prototype.hasOwnProperty.call(b,'noShowGraceMinutes');
