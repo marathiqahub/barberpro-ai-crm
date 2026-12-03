@@ -2,6 +2,7 @@ const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared } = require('../crm/rules');
 const { deliver } = require('../messaging/delivery');
+const { isOptedOut } = require('../messaging/consent');
 
 function createCrmRouter(pool, tokenService) {
   const router = express.Router();
@@ -154,6 +155,13 @@ function createCrmRouter(pool, tokenService) {
       WHERE p.shop_id=$1 AND ((($2='EMAIL' AND p.marketing_email_consent=TRUE AND u.email IS NOT NULL) OR ($2='SMS' AND p.marketing_sms_consent=TRUE AND u.phone IS NOT NULL)))
        AND ($3<>'NO_VISIT_30_DAYS' OR NOT EXISTS(SELECT 1 FROM appointments a WHERE a.shop_id=p.shop_id AND a.customer_id=p.customer_id AND a.status='COMPLETED' AND a.starts_at>=NOW()-INTERVAL '30 days'))
        AND ($3<>'LOYALTY_MEMBERS' OR EXISTS(SELECT 1 FROM shop_loyalty_accounts la WHERE la.shop_id=p.shop_id AND la.customer_id=p.customer_id AND la.balance_points>0))
+       AND NOT EXISTS (
+         SELECT 1 FROM shop_message_opt_outs o
+         WHERE o.shop_id=p.shop_id AND o.channel=$2
+           AND o.destination_normalized=CASE WHEN $2='EMAIL'
+             THEN lower(trim(u.email))
+             ELSE regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g') END
+       )
       ORDER BY u.id LIMIT 5000`,[shopId,campaign.channel,campaign.audience]);
     if(!recipients.rowCount){await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NULL,updated_at=NOW() WHERE id=$1 AND shop_id=$2',[campaignId,shopId]);return res.status(409).json({error:'No customers match this audience with valid contact details and active marketing consent.'});}
     const destinationFor=x=>campaign.channel==='EMAIL'?x.email:x.phone;
@@ -167,6 +175,11 @@ function createCrmRouter(pool, tokenService) {
     let sent=0,failed=0;
     for(const row of pending.rows){
       try{
+        if(await isOptedOut(pool,{shopId,channel:campaign.channel,destination:row.destination})){
+          await pool.query(\`UPDATE shop_marketing_campaign_deliveries SET status='FAILED',error_message='OPTED_OUT',attempted_at=NOW(),updated_at=NOW() WHERE id=$1\`,[row.id]);
+          failed++;
+          continue;
+        }
         const result=await deliver(campaign.channel,row.destination,
           {subject:campaign.subject||undefined,body:campaign.message},
           process.env,global.fetch,
