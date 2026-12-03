@@ -20,14 +20,14 @@ function createMessagingRouter(pool,tokens){
  };
  r.post('/webhooks/sms',express.urlencoded({extended:false,limit:'16kb'}),wrap(async(q,s)=>{
   if(!validTwilioSignature(q))return s.sendStatus(403);
-  const from=String(q.body?.From||'').trim(),toDigits=String(q.body?.To||'').replace(/\\D/g,'');
+  const from=String(q.body?.From||'').trim(),toDigits=String(q.body?.To||'').replace(/\D/g,'');
   const body=String(q.body?.Body||'').trim().toUpperCase();
   if(!from||!toDigits)return s.sendStatus(400);
   const shop=await pool.query(`SELECT sh.id,sh.name FROM shops sh
     JOIN shop_messaging_settings m ON m.shop_id=sh.id
     WHERE regexp_replace(COALESCE(m.sms_from,''),'[^0-9]','','g')=$1 AND sh.is_active=TRUE`,[toDigits]);
   if(!shop.rowCount)return s.sendStatus(404);
-  const shopId=shop.rows[0].id,fromDigits=from.replace(/\\D/g,'');
+  const shopId=shop.rows[0].id,fromDigits=from.replace(/\D/g,'');
   let reply='Reply STOP to unsubscribe from SMS messages from '+shop.rows[0].name+'.';
   if(/^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT)$/.test(body)){
    await recordOptOut(pool,{shopId,channel:'SMS',destination:from,source:'TWILIO_KEYWORD'});
