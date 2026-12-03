@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared } = require('../src/crm/rules');
+const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared, reviewDestination } = require('../src/crm/rules');
 
 test('loyalty transactions enforce type, direction and reason', () => {
   assert.equal(validateLoyaltyTransaction(100, 'EARN', 'Completed service'), true);
@@ -26,4 +26,15 @@ test('campaigns require supported channel, consent audience and email subject', 
   assert.equal(campaignCanBePrepared('EMAIL', '', 'Hello', 'ALL_CONSENTED'), false);
   assert.equal(campaignCanBePrepared('WHATSAPP', null, 'Hello', 'ALL_CONSENTED'), false);
   assert.equal(campaignCanBePrepared('SMS', null, 'Hello', 'EVERYONE'), false);
+});
+
+test('review destination is independent of rating and only depends on configured valid URL', () => {
+  const url = 'https://g.page/r/example/review';
+  assert.deepEqual(reviewDestination(1, url), { route: 'GOOGLE_REVIEW', googleReviewUrl: url });
+  assert.deepEqual(reviewDestination(2, url), { route: 'GOOGLE_REVIEW', googleReviewUrl: url });
+  assert.deepEqual(reviewDestination(3, url), { route: 'GOOGLE_REVIEW', googleReviewUrl: url });
+  assert.deepEqual(reviewDestination(4, url), { route: 'GOOGLE_REVIEW', googleReviewUrl: url });
+  assert.deepEqual(reviewDestination(5, url), { route: 'GOOGLE_REVIEW', googleReviewUrl: url });
+  assert.deepEqual(reviewDestination(5, null), { route: 'PRIVATE_FEEDBACK', googleReviewUrl: null });
+  assert.throws(() => reviewDestination(0, url), TypeError);
 });

@@ -2,6 +2,7 @@
 const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { scheduleAppointmentReminders } = require('../messaging/reminders');
+const { reviewDestination } = require('../crm/rules');
 
 function createRetentionRouter(pool, tokens) {
   const r = express.Router();
@@ -351,8 +352,11 @@ function createRetentionRouter(pool, tokens) {
       SELECT a.shop_id,a.customer_id,a.id,$3,$4 FROM appointments a WHERE a.id=$1 AND a.customer_id=$2 AND a.status='COMPLETED'
       RETURNING id,shop_id,rating,comment,created_at`,[appointment,q.user.id,rating,comment]);
     if(!x.rowCount)return s.status(404).json({error:'Completed appointment not found or feedback already submitted.'});
-    const settings=await pool.query('SELECT google_review_url FROM shop_booking_policies WHERE shop_id=$1',[x.rows[0].shop_id]);
-    s.status(201).json({feedback:x.rows[0],route:rating>=4?'GOOGLE_REVIEW':'PRIVATE_FEEDBACK',googleReviewUrl:rating>=4?(settings.rows[0]?.google_review_url||null):null});
+    // shop_appointment_policies is the owner-facing canonical policy source.
+    // Never gate the public review opportunity on the customer's private rating.
+    const settings=await pool.query('SELECT google_review_url FROM shop_appointment_policies WHERE shop_id=$1',[x.rows[0].shop_id]);
+    const destination=reviewDestination(rating,settings.rows[0]?.google_review_url||null);
+    s.status(201).json({feedback:x.rows[0],...destination});
   }));
 
   r.get('/admin/shops/:shopId/demo-customer-profiles',...admin,wrap(async(q,s)=>{
