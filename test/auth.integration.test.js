@@ -641,7 +641,7 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(customerAiDenied.status, 403);
 
-    const noShowPolicy=await request(`/api/admin/shops/\${shopId}/booking-policy`,{
+    const noShowPolicy=await request(`/api/admin/shops/${shopId}/booking-policy`,{
       method:'PUT',token:emailA,
       body:{depositEnabled:false,depositType:'FIXED',depositValue:0,cancellationNoticeHours:24,
         noShowFeePaise:500,reviewRequestsEnabled:false,noShowAutoMarkEnabled:true,noShowGraceMinutes:15}
