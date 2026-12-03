@@ -174,6 +174,27 @@ function createPaymentRouter(pool, tokenService) {
              provider_payment_id=COALESCE($2,provider_payment_id),
              provider_payload=provider_payload || $3::jsonb, updated_at=NOW() WHERE provider_order_id=$4`,
             [status, entity.id || null, JSON.stringify({ webhookEvent: event.event }), entity.order_id]);
+            if(status==='CAPTURED'){
+              const capturedPayment=await client.query(
+                `SELECT id,appointment_id,customer_id,amount_paise,payment_purpose
+                 FROM payments WHERE provider_order_id=$1 FOR UPDATE`,
+                [entity.order_id]
+              );
+              if(capturedPayment.rowCount){
+                const payment=capturedPayment.rows[0];
+                if(payment.payment_purpose==='APPOINTMENT'){
+                  await client.query('UPDATE appointments SET deposit_paid_paise=GREATEST(deposit_paid_paise,deposit_due_paise),updated_at=NOW() WHERE id=$1',[payment.appointment_id]);
+                  await awardLoyaltyPoints(client,{
+                    paymentId:Number(payment.id),appointmentId:Number(payment.appointment_id),
+                    customerId:Number(payment.customer_id),amountPaise:Number(payment.amount_paise)
+                  });
+                }else if(payment.payment_purpose==='BOOKING_DEPOSIT'){
+                  await client.query('UPDATE appointments SET deposit_paid_paise=GREATEST(deposit_paid_paise,$2),updated_at=NOW() WHERE id=$1',[payment.appointment_id,payment.amount_paise]);
+                }else if(payment.payment_purpose==='NO_SHOW_FEE'){
+                  await client.query("UPDATE appointments SET no_show_fee_status='PAID',updated_at=NOW() WHERE id=$1",[payment.appointment_id]);
+                }
+              }
+            }
           }
         }
         const refund = event.payload?.refund?.entity;
