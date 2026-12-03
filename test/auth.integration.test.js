@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { Pool } = require('pg');
+const { markNoShows } = require('../src/appointments/no-show');
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle and customer registration', {
@@ -207,9 +208,16 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       method: 'POST',
       body: { name: 'Legacy Customer', email: `  ${customerEmail.toUpperCase()}  `, phone: '+91 98765 43210' }
     });
-    assert.equal(customer.status, 201);
-    assert.equal(customer.body.customer.email, customerEmail);
-    assert.equal(customer.body.customer.phone, '+91 98765 43210');
+    // The public endpoint returns the same generic response for new and duplicate
+    // addresses so it cannot be used to enumerate existing customer records.
+    assert.equal(customer.status, 202);
+    assert.deepEqual(customer.body, {
+      message: 'If this request can be completed, you will receive further instructions.'
+    });
+    const storedCustomer = await pool.query('SELECT email,phone FROM customers WHERE email=$1',[customerEmail]);
+    assert.equal(storedCustomer.rowCount,1);
+    assert.equal(storedCustomer.rows[0].email,customerEmail);
+    assert.equal(storedCustomer.rows[0].phone,'+91 98765 43210');
 
     const duplicateCustomer = await request('/api/customers', {
       method: 'POST',
@@ -457,6 +465,11 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     assert.equal(secondShopCancel.status, 200);
     assert.equal(secondShopCancel.body.appointment.status, 'CANCELLED');
 
+    const loyaltyPolicy=await request(`/api/admin/shops/${shopId}/loyalty-policy`,{
+      method:'PUT',token:emailA,
+      body:{enabled:true,pointsPer100Rupees:2,redeemPaisePerPoint:100,maxRedemptionPercent:50}
+    });
+    assert.equal(loyaltyPolicy.status,200);
     // Razorpay test-mode order, checkout signature and provider capture verification.
     const orderResponse = await request('/api/payments/orders', {
       method: 'POST', token: bookingCustomer.body.user.email,
@@ -474,6 +487,17 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(verified.status, 200);
     assert.equal(verified.body.payment.status, 'CAPTURED');
+    const earnedLoyalty=await pool.query(
+      'SELECT balance_points FROM shop_loyalty_accounts WHERE shop_id=$1 AND customer_id=$2',
+      [shopId,bookingCustomer.body.user.id]
+    );
+    assert.equal(Number(earnedLoyalty.rows[0].balance_points),6);
+    const earnedLedger=await pool.query(
+      'SELECT points,transaction_type FROM shop_loyalty_transactions WHERE payment_id=$1',
+      [verified.body.payment.id]
+    );
+    assert.equal(Number(earnedLedger.rows[0].points),6);
+    assert.equal(earnedLedger.rows[0].transaction_type,'EARN');
 
     // Barber route is date/shop scoped; invalid BOOKED -> COMPLETED is rejected.
     const barberLogin = await request('/api/auth/login', {
@@ -617,6 +641,25 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     });
     assert.equal(customerAiDenied.status, 403);
 
+    const noShowPolicy=await request(\`/api/admin/shops/\${shopId}/booking-policy\`,{
+      method:'PUT',token:emailA,
+      body:{depositEnabled:false,depositType:'FIXED',depositValue:0,cancellationNoticeHours:24,
+        noShowFeePaise:500,reviewRequestsEnabled:false,noShowAutoMarkEnabled:true,noShowGraceMinutes:15}
+    });
+    assert.equal(noShowPolicy.status,200);
+    const pastAppointment=await pool.query(
+      \`INSERT INTO appointments(shop_id,staff_id,service_id,customer_id,starts_at,ends_at,status,customer_notes)
+       VALUES($1,$2,$3,$4,NOW()-INTERVAL '30 minutes',NOW()-INTERVAL '10 minutes','BOOKED','Automatic no-show integration')
+       RETURNING id\`,
+      [shopId,staffId,serviceId,bookingCustomer.body.user.id]
+    );
+    const markedNoShows=await markNoShows(pool);
+    assert.ok(markedNoShows.rows.some(row=>String(row.id)===String(pastAppointment.rows[0].id)));
+    const noShowState=await pool.query('SELECT status,no_show_fee_due_paise,no_show_fee_status FROM appointments WHERE id=$1',[pastAppointment.rows[0].id]);
+    assert.equal(noShowState.rows[0].status,'NO_SHOW');
+    assert.equal(Number(noShowState.rows[0].no_show_fee_due_paise),500);
+    assert.equal(noShowState.rows[0].no_show_fee_status,'DUE');
+
     // Customer cancellation remains available for a separate unpaid booking.
     const secondStartsAt = `${bookingDate}T05:00:00.000Z`;
     const secondBooking = await request('/api/appointments', {
@@ -624,6 +667,18 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
       body: { shopId, serviceId, staffId, startsAt: secondStartsAt }
     });
     assert.equal(secondBooking.status, 201);
+    const redeemed=await request(`/api/customer/appointments/${secondBooking.body.appointment.id}/loyalty-redemption`,{
+      method:'POST',token:bookingCustomer.body.user.email,body:{points:2}
+    });
+    assert.equal(redeemed.status,201);
+    assert.equal(redeemed.body.redemption.discountPaise,200);
+    assert.equal(redeemed.body.redemption.balancePoints,4);
+    const discountedOrder=await request('/api/payments/orders',{
+      method:'POST',token:bookingCustomer.body.user.email,
+      body:{appointmentId:secondBooking.body.appointment.id}
+    });
+    assert.equal(discountedOrder.status,201);
+    assert.equal(discountedOrder.body.order.amount,34800);
     const cancelled = await request(`/api/appointments/${secondBooking.body.appointment.id}/cancel`, {
       method: 'PATCH', token: bookingCustomer.body.user.email
     });
