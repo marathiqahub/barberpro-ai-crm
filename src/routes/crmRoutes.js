@@ -2,6 +2,8 @@ const express = require('express');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { validateLoyaltyTransaction, nextLoyaltyBalance, campaignCanBePrepared } = require('../crm/rules');
 const { deliver } = require('../messaging/delivery');
+const { isOptedOut } = require('../messaging/consent');
+const { createUnsubscribeToken } = require('../messaging/unsubscribe');
 const { redeemLoyaltyPoints } = require('../loyalty/transactions');
 
 function createCrmRouter(pool, tokenService) {
@@ -198,9 +200,19 @@ function createCrmRouter(pool, tokenService) {
     if(campaign.status!=='READY')return res.status(409).json({error:'Mark this campaign as Ready before sending.'});
     if(campaign.sent_at)return res.status(409).json({error:'This campaign has already been sent. Create a new campaign for another send.'});
     if(campaign.channel==='EMAIL'&&(!process.env.RESEND_API_KEY||!process.env.MAIL_FROM))return res.status(503).json({error:'Email delivery is not configured. Set RESEND_API_KEY and MAIL_FROM on the BarberPro web service.'});
+    if(campaign.channel==='EMAIL'&&(!process.env.APP_BASE_URL||!process.env.MESSAGE_UNSUBSCRIBE_SECRET))return res.status(503).json({error:'Email unsubscribe is not configured. Set APP_BASE_URL and MESSAGE_UNSUBSCRIBE_SECRET before sending campaigns.'});
     if(campaign.channel==='SMS'&&(!process.env.TWILIO_ACCOUNT_SID||!process.env.TWILIO_AUTH_TOKEN||!process.env.TWILIO_SMS_FROM))return res.status(503).json({error:'SMS delivery is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_SMS_FROM on the BarberPro web service.'});
     if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!campaign.provider_template_name)return res.status(400).json({error:'For India domestic SMS, enter the approved DLT template ID in the campaign before sending.'});
     if(campaign.channel==='SMS'&&process.env.TWILIO_INDIA_SMS_ROUTE!=='INTERNATIONAL'&&!process.env.TWILIO_DLT_PE_ID)return res.status(503).json({error:'India domestic SMS is missing TWILIO_DLT_PE_ID. Configure the registered DLT principal entity ID in Render before sending.'});
+    const quiet=await pool.query(`SELECT CASE
+      WHEN m.quiet_hours_start IS NULL OR m.quiet_hours_end IS NULL THEN FALSE
+      WHEN m.quiet_hours_start<m.quiet_hours_end THEN
+        (NOW() AT TIME ZONE sh.timezone)::time>=m.quiet_hours_start AND (NOW() AT TIME ZONE sh.timezone)::time<m.quiet_hours_end
+      ELSE
+        (NOW() AT TIME ZONE sh.timezone)::time>=m.quiet_hours_start OR (NOW() AT TIME ZONE sh.timezone)::time<m.quiet_hours_end
+      END AS is_quiet
+      FROM shops sh LEFT JOIN shop_messaging_settings m ON m.shop_id=sh.id WHERE sh.id=$1`,[shopId]);
+    if(quiet.rows[0]?.is_quiet)return res.status(409).json({error:'This shop is currently in quiet hours. Send the campaign after quiet hours end.'});
     const claimed=await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NOW(),updated_at=NOW() WHERE id=$1 AND shop_id=$2 AND sent_at IS NULL AND sending_at IS NULL RETURNING id',[campaignId,shopId]);
     if(!claimed.rowCount)return res.status(409).json({error:'This campaign is already being sent or has already been sent.'});
     const recipients=await pool.query(`SELECT u.id,u.email,u.phone
@@ -208,6 +220,13 @@ function createCrmRouter(pool, tokenService) {
       WHERE p.shop_id=$1 AND ((($2='EMAIL' AND p.marketing_email_consent=TRUE AND u.email IS NOT NULL) OR ($2='SMS' AND p.marketing_sms_consent=TRUE AND u.phone IS NOT NULL)))
        AND ($3<>'NO_VISIT_30_DAYS' OR NOT EXISTS(SELECT 1 FROM appointments a WHERE a.shop_id=p.shop_id AND a.customer_id=p.customer_id AND a.status='COMPLETED' AND a.starts_at>=NOW()-INTERVAL '30 days'))
        AND ($3<>'LOYALTY_MEMBERS' OR EXISTS(SELECT 1 FROM shop_loyalty_accounts la WHERE la.shop_id=p.shop_id AND la.customer_id=p.customer_id AND la.balance_points>0))
+       AND NOT EXISTS (
+         SELECT 1 FROM shop_message_opt_outs o
+         WHERE o.shop_id=p.shop_id AND o.channel=$2
+           AND o.destination_normalized=CASE WHEN $2='EMAIL'
+             THEN lower(trim(u.email))
+             ELSE regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g') END
+       )
       ORDER BY u.id LIMIT 5000`,[shopId,campaign.channel,campaign.audience]);
     if(!recipients.rowCount){await pool.query('UPDATE shop_marketing_campaigns SET sending_at=NULL,updated_at=NOW() WHERE id=$1 AND shop_id=$2',[campaignId,shopId]);return res.status(409).json({error:'No customers match this audience with valid contact details and active marketing consent.'});}
     const destinationFor=x=>campaign.channel==='EMAIL'?x.email:x.phone;
@@ -221,8 +240,24 @@ function createCrmRouter(pool, tokenService) {
     let sent=0,failed=0;
     for(const row of pending.rows){
       try{
+        if(await isOptedOut(pool,{shopId,channel:campaign.channel,destination:row.destination})){
+          await pool.query(`UPDATE shop_marketing_campaign_deliveries SET status='FAILED',error_message='OPTED_OUT',attempted_at=NOW(),updated_at=NOW() WHERE id=$1`,[row.id]);
+          failed++;
+          continue;
+        }
+        const unsubscribeToken=campaign.channel==='EMAIL'?createUnsubscribeToken({
+          shopId,destination:row.destination,expiresAt:Date.now()+365*24*60*60*1000
+        },process.env.MESSAGE_UNSUBSCRIBE_SECRET):null;
+        const unsubscribeUrl=unsubscribeToken?process.env.APP_BASE_URL.replace(/\/$/,'')+'/api/public/unsubscribe/email/'+unsubscribeToken:null;
+        const escapeHtml=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+        const messageBody=campaign.channel==='EMAIL'
+          ?'<div>'+escapeHtml(campaign.message).replace(/\r?\n/g,'<br>')+'</div><p><a href="'+unsubscribeUrl+'">Unsubscribe</a></p>'
+          :campaign.message;
         const result=await deliver(campaign.channel,row.destination,
-          {subject:campaign.subject||undefined,body:campaign.message},
+          {subject:campaign.subject||undefined,body:messageBody,headers:unsubscribeUrl?{
+            'List-Unsubscribe':'<'+unsubscribeUrl+'>',
+            'List-Unsubscribe-Post':'List-Unsubscribe=One-Click'
+          }:undefined},
           process.env,global.fetch,
           {from:campaign.channel==='EMAIL'?process.env.MAIL_FROM:process.env.TWILIO_SMS_FROM,
            templateName:campaign.channel==='SMS'?campaign.provider_template_name||undefined:undefined});

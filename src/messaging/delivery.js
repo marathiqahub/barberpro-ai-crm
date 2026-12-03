@@ -3,7 +3,7 @@ async function deliver(channel,destination,content,env=process.env,fetchImpl=glo
  if(channel==='WHATSAPP'&&!meta.allowFreeform&&(!meta.templateName||meta.templateStatus!=='APPROVED'))throw Object.assign(new Error('An approved WhatsApp template is required for scheduled messages'),{code:'APPROVED_TEMPLATE_REQUIRED'});
  if(channel==='EMAIL'){
   if(!env.RESEND_API_KEY)throw Object.assign(new Error('RESEND_API_KEY is not configured'),{code:'PROVIDER_NOT_CONFIGURED'});
-  const response=await fetchImpl('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:meta.from||env.MAIL_FROM,to:[destination],subject:content.subject||'BarberPro appointment reminder',html:content.body})});
+  const response=await fetchImpl('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:meta.from||env.MAIL_FROM,to:[destination],subject:content.subject||'BarberPro appointment reminder',html:content.body,...(content.headers?{headers:content.headers}:{})})});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw Object.assign(new Error(data.message||'Email provider rejected the message'),{code:String(response.status)});return {provider:'RESEND',reference:data.id||null};
  }
  if(channel==='SMS'||channel==='WHATSAPP'&&meta.provider==='TWILIO'){
