@@ -57,8 +57,8 @@ function createBrandingRouter(pool, tokenService) {
       backgroundColor:row.background_color||'#101613',
       backgroundSecondary:row.background_secondary||'#233B2D',
       accentColor:row.accent_color||'#C4E3A5',
-      logoUrl:row.has_logo?`/shops/${shopId}/branding/assets/logo?v=${version}`:null,
-      backgroundImageUrl:row.has_background?`/shops/${shopId}/branding/assets/background?v=${version}`:null
+      logoUrl:row.has_logo?`/api/shops/${shopId}/branding/assets/logo?v=${version}`:null,
+      backgroundImageUrl:row.has_background?`/api/shops/${shopId}/branding/assets/background?v=${version}`:null
     }});
   }));
 
