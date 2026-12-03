@@ -6,6 +6,7 @@ const {scheduleAppointmentReminders}=require('../messaging/reminders');
 const {offerWaitlistEntry}=require('./retentionRoutes');
 const {processWhatsAppAssistant}=require('../messaging/whatsapp-assistant');
 const {reviewDestination}=require('../crm/rules');
+const {recordOptOut}=require('../messaging/consent');
 function createWhatsAppRouter(pool,options={}){
  const r=express.Router(),env=options.env||process.env,fetchImpl=options.fetchImpl||global.fetch;
  r.get('/webhooks/whatsapp',(q,s)=>{const mode=q.query['hub.mode'],token=q.query['hub.verify_token'],challenge=q.query['hub.challenge'];if(mode==='subscribe'&&token&&token===env.META_WHATSAPP_VERIFY_TOKEN)return s.status(200).send(challenge);return s.sendStatus(403)});
@@ -25,6 +26,7 @@ function createWhatsAppRouter(pool,options={}){
    const command=body.match(/^(CONFIRM|CANCEL)\\s+(\\d+)$/i);
    if(optOut){
     const digits=String(msg.from).replace(/\\D/g,'');
+    await recordOptOut(pool,{shopId,channel:'WHATSAPP',destination:msg.from,source:'WHATSAPP_KEYWORD'});
     await pool.query(`UPDATE shop_message_consents SET consent=FALSE,revoked_at=NOW() WHERE shop_id=$1 AND channel='WHATSAPP' AND regexp_replace(destination,'[^0-9]','','g')=$2`,[shopId,digits]);
     await pool.query(`UPDATE shop_customer_reminders r SET status='CANCELLED',processing_at=NULL WHERE r.shop_id=$1 AND r.channel='WHATSAPP' AND r.status IN('PENDING','PROCESSING') AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.customer_id AND regexp_replace(COALESCE(u.phone,''),'[^0-9]','','g')=$2)`,[shopId,digits]);
     reply='You have been unsubscribed from WhatsApp messages from '+shop.rows[0].name+'.';
