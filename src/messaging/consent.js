@@ -3,7 +3,7 @@
 function normalizeDestination(channel, destination) {
   const value = String(destination || '').trim();
   if (channel === 'EMAIL') return value.toLowerCase();
-  return value.replace(/\\D/g, '');
+  return value.replace(/\D/g, '');
 }
 
 async function recordOptOut(db, { shopId, channel, destination, source }) {
