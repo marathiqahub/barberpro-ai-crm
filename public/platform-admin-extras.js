@@ -6,7 +6,7 @@ async function api(path,options={},retried=false){const method=(options.method||
 const status=(msg,bad=false)=>{const n=$('#platform-extra-status');if(n){n.textContent=msg;n.className=bad?'platform-error':'platform-muted'}};
 const date=v=>v?new Date(v).toLocaleString('en-IN'):'—';
 const features=['REFERENCE_PHOTOS','CHEMICAL_CONSENT','TIPS','WORKFORCE','ACCOUNTING_EXPORT','CUSTOMER_IMPORT','MESSAGING_LOCALIZATION','AI_INSIGHTS'];
-let shops=[],plans=[],root=null;
+let shops=[],plans=[],root=null,userQuery='';
 function section(title,body){return '<section class="panel px-section"><h2>'+title+'</h2>'+body+'</section>'}
 function render(){
  const root=$('#platform-extras');if(!root)return;
@@ -19,7 +19,7 @@ function render(){
  root.innerHTML='<p id="platform-extra-status" class="platform-muted" role="status"></p>'+
  section('Create a shop','<form id="px-create-shop" class="px-form"><label>Shop name<input name="name" maxlength="160" required></label><label>URL slug<input name="slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="120" required></label><label>Owner email<input name="ownerEmail" type="email" required></label><label>Owner name (new account only)<input name="ownerName" maxlength="120"></label><label>Timezone<input name="timezone" value="Asia/Kolkata"></label><button class="primary">Create shop</button></form><pre id="px-activation" hidden></pre>')+
  section('Shop suspension and recovery','<div class="platform-table"><table><thead><tr><th>Shop</th><th>Owner</th><th>Barbers</th><th>Plan</th><th>Status / reason</th><th>Action</th></tr></thead><tbody>'+shopRows+'</tbody></table></div>')+
- section('User access','<div class="platform-table"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>'+userRows+'</tbody></table></div>')+
+ section('User access','<form id="px-user-search" class="px-form"><label>Search users by name or email<input name="q" type="search" value="'+esc(userQuery)+'"></label><button>Search</button></form><div class="platform-table"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>'+userRows+'</tbody></table></div>')+
  section('Platform administrators','<form id="px-grant-admin" class="px-form"><label>Existing active ADMIN email<input name="email" type="email" required></label><button class="primary">Grant platform access</button></form><div class="platform-table"><table><thead><tr><th>Administrator</th><th>Granted</th><th>Action</th></tr></thead><tbody>'+adminRows+'</tbody></table></div>')+
  section('Marketing leads','<div class="platform-table"><table><thead><tr><th>Contact</th><th>Shop</th><th>Segment</th><th>Status</th><th>Received</th></tr></thead><tbody>'+leadRows+'</tbody></table></div>')+
  section('Subscription plan entitlements','<p class="platform-muted">Changing a barber limit is rejected if an active subscribed shop already exceeds the proposed limit.</p><div class="platform-table"><table><thead><tr><th>Plan</th><th>Barber limit</th><th>Feature entitlements</th><th></th></tr></thead><tbody>'+planRows+'</tbody></table></div>')+
@@ -27,11 +27,13 @@ function render(){
 }
 async function load(){
  try{
-  const [s,u,a,l,au,p]=await Promise.all([api('/platform-admin/shops'),api('/platform-admin/users'),api('/platform-admin/admins'),api('/platform-admin/leads'),api('/platform-admin/audit'),api('/platform-admin/plans')]);
+  const [s,u,a,l,au,p]=await Promise.all([api('/platform-admin/shops'),api('/platform-admin/users?q='+encodeURIComponent(userQuery)),api('/platform-admin/admins'),api('/platform-admin/leads'),api('/platform-admin/audit'),api('/platform-admin/plans')]);
   shops=s.shops||[];window.pxUsers=u.users||[];window.pxAdmins=a.admins||[];window.pxCurrentUser=a.currentUserId;window.pxLeads=l.leads||[];window.pxAudit=au.events||[];plans=p.plans||[];render();
  }catch(e){status(e.message,true)}
 }
 document.addEventListener('submit',async e=>{
+ if(e.target.id==='px-user-search'){e.preventDefault();userQuery=String(new FormData(e.target).get('q')||'');await load()}
+
  if(e.target.id==='px-create-shop'){e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const data=Object.fromEntries(new FormData(e.target));const out=await api('/platform-admin/shops',{method:'POST',body:JSON.stringify(data)});const token=$('#px-activation');if(out.activation){token.hidden=false;token.textContent='One-time activation token for '+out.activation.email+' (expires '+date(out.activation.expiresAt)+'):\\n'+out.activation.token+'\\nShare this token privately. Activation endpoint: /api/operator/activate'}else{token.hidden=false;token.textContent='Shop created and linked to existing owner.'}e.target.reset();status('Shop created.');await load()}catch(x){status(x.message,true)}finally{b.disabled=false}}
  if(e.target.id==='px-grant-admin'){e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const out=Object.fromEntries(new FormData(e.target));await api('/platform-admin/admins',{method:'POST',body:JSON.stringify(out)});e.target.reset();status('Platform administrator access granted.');await load()}catch(x){status(x.message,true)}finally{b.disabled=false}}
 });
@@ -44,5 +46,5 @@ document.addEventListener('click',async e=>{
 document.addEventListener('change',async e=>{const select=e.target.closest('[data-lead]');if(!select)return;try{await api('/platform-admin/leads/'+select.dataset.lead+'/status',{method:'POST',body:JSON.stringify({status:select.value})});status('Lead status updated.');await load()}catch(x){status(x.message,true)}});
 const style=document.createElement('style');style.textContent='.px-section{margin-top:18px}.px-form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}.px-form label{display:grid;gap:5px;min-width:180px;flex:1}.px-form input{width:100%}.px-features{display:grid;grid-template-columns:repeat(2,minmax(140px,1fr));gap:5px}.px-features label{font-size:11px;white-space:nowrap}.px-features input{width:auto}.px-section td small{display:block;color:#9eada2;margin-top:4px}.px-section table{min-width:780px}.px-section pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#19231d;color:#d7e9d2;border-radius:8px}.px-section code{white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:650px){.px-form{display:grid}.px-features{grid-template-columns:1fr}}';
 document.head.append(style);
-const main=document.querySelector('.platform-shell');if(main){const host=document.createElement('div');host.id='platform-extras';main.append(host);root=host;load()}
+const main=document.querySelector('.platform-shell');if(main){const host=document.createElement('div');host.id='platform-extras';host.innerHTML='<p id="platform-extra-status" class="platform-muted" role="status">Loading platform controls…</p>';main.append(host);root=host;load()}
 })();
