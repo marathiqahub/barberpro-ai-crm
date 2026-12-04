@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { createShopAdminMiddleware } = require('../auth/shop-admin');
 
@@ -33,6 +34,7 @@ function createBrandingRouter(pool, tokenService) {
   const router=express.Router();
   const {authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
   const requireShopAdmin=createShopAdminMiddleware(pool);
+  const uploadLimiter=rateLimit({windowMs:15*60*1000,limit:60,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many branding changes. Try again later.'}});
   const id=value=>/^[1-9]\d*$/.test(String(value))?Number(value):null;
   const asyncRoute=handler=>(req,res,next)=>Promise.resolve(handler(req,res,next)).catch(next);
   const shopScope=(req,res,next)=>{
