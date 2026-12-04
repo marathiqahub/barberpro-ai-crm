@@ -447,6 +447,13 @@ function createOperationsRouter(pool, tokenService) {
       return res.status(created?201:200).json({customer,created,message:created?'Customer added. They can claim the account by registering with this email.':'Existing customer linked to this shop.'});
     } catch(error) {await client.query('ROLLBACK').catch(()=>{});if(error.code==='23505')return res.status(409).json({error:'Customer email already exists.'});throw error;} finally {client.release();}
   }));
+  router.get('/front-desk/staff', ...frontDeskRoles, asyncRoute(async(req,res)=>{
+    const shopId=id(req.query.shopId);
+    if(!shopId||!await shopAccess(req.user,shopId)) return res.status(404).json({error:'Shop not found.'});
+    const result=await pool.query('SELECT id,display_name FROM shop_staff WHERE shop_id=$1 AND is_active=TRUE ORDER BY display_name',[shopId]);
+    res.json({shopId,staff:result.rows});
+  }));
+
   router.get('/front-desk/appointments', ...frontDeskRoles, asyncRoute(async(req,res)=>{
     const shopId=id(req.query.shopId), from=req.query.from, to=req.query.to;
     if(!shopId || !validDate(from) || !validDate(to) || from>to ||
@@ -455,7 +462,7 @@ function createOperationsRouter(pool, tokenService) {
     if(!await shopAccess(req.user,shopId)) return res.status(404).json({error:'Shop not found.'});
     const result=await pool.query(
       `SELECT a.id,a.shop_id,a.staff_id,st.display_name staff_name,a.service_id,sv.name service_name,
-              sv.duration_minutes,a.customer_id,u.name customer_name,u.email customer_email,
+              sv.duration_minutes,sv.price,a.customer_id,u.name customer_name,u.email customer_email,
               a.starts_at,a.ends_at,a.status,a.customer_notes,a.created_at
        FROM appointments a JOIN shop_staff st ON st.id=a.staff_id
        JOIN services sv ON sv.id=a.service_id JOIN users u ON u.id=a.customer_id
