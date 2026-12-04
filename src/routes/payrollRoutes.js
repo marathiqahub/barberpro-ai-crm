@@ -22,8 +22,9 @@ function createPayrollRouter(pool,tokens){
   const c=await pool.connect();try{await c.query('BEGIN');
    const run=await c.query("INSERT INTO shop_payroll_runs(shop_id,period_start,period_end,created_by) VALUES($1,$2,$3,$4) ON CONFLICT(shop_id,period_start,period_end) DO NOTHING RETURNING *",[shop,periodStart,periodEnd,q.user.id]);
    if(!run.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Payroll run already exists for this period.'})}
-   const staff=await c.query(`SELECT DISTINCT ON(st.id) st.id,pp.* FROM shop_staff st JOIN shop_staff_payroll_profiles pp ON pp.staff_id=st.id AND pp.shop_id=st.shop_id
+   const staff=await c.query(`SELECT DISTINCT ON(st.id) st.id,st.display_name,pp.* FROM shop_staff st JOIN shop_staff_payroll_profiles pp ON pp.staff_id=st.id AND pp.shop_id=st.shop_id
     WHERE st.shop_id=$1 AND st.is_active=TRUE AND pp.active=TRUE AND pp.effective_from<=$3 ORDER BY st.id,pp.effective_from DESC`,[shop,periodStart,periodEnd]);
+   if(!staff.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'No active barbers have a payroll profile for this month. Save each barber payroll profile before generating payroll.'})}
    for(const p of staff.rows){
     const sales=await c.query(`SELECT COALESCE(SUM(l.taxable_paise),0)::bigint taxable,
       (COALESCE(SUM(l.tip_paise),0)+COALESCE((SELECT SUM(t.amount_paise) FROM shop_barber_tips t
@@ -31,7 +32,10 @@ function createPayrollRouter(pool,tokens){
           AND t.paid_at >= $3::date AND t.paid_at < ($4::date+INTERVAL '1 day')),0))::bigint tips
     FROM sales_invoice_lines l JOIN sales_invoices i ON i.id=l.invoice_id WHERE i.shop_id=$1 AND l.staff_id=$2 AND i.status='ISSUED' AND i.issue_date BETWEEN $3 AND $4`,[shop,p.staff_id,periodStart,periodEnd]);
     const earning={commissionPaise:Math.round(Number(sales.rows[0].taxable)*Number(p.commission_rate_bps)/10000),tipsPaise:Number(sales.rows[0].tips)}
-    const slip=calculatePayslip(p,earning);
+    let slip;try{slip=calculatePayslip(p,earning)}catch(error){
+      if(error instanceof RangeError||error instanceof TypeError){await c.query('ROLLBACK');return s.status(422).json({error:'Payroll could not be generated for '+p.display_name+': '+error.message+' Review this barber’s salary, commission and deduction settings.'})}
+      throw error;
+    }
     await c.query(`INSERT INTO shop_payslips(payroll_run_id,shop_id,staff_id,employment_type,basic_gross_paise,commission_paise,tips_paise,pf_employee_paise,esi_employee_paise,professional_tax_paise,tds_paise,other_deductions_paise,employer_pf_paise,employer_esi_paise,gross_paise,deductions_paise,net_paise,calculation)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb)`,
     [run.rows[0].id,shop,p.staff_id,slip.employmentType,slip.basicGrossPaise,slip.commissionPaise,slip.tipsPaise,slip.pfEmployeePaise,slip.esiEmployeePaise,slip.professionalTaxPaise,slip.tdsPaise,slip.otherDeductionsPaise,slip.employerPfPaise,slip.employerEsiPaise,slip.grossPaise,slip.deductionsPaise,slip.netPaise,JSON.stringify(slip)]);
