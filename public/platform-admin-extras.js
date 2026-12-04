@@ -1,12 +1,12 @@
 (()=>{'use strict';
-const $=s=>document.querySelector(s),root=$('#platform-extras'),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const csrf=()=>{try{return decodeURIComponent((document.cookie.split('; ').find(x=>x.startsWith('bp_csrf='))||'').split('=').slice(1).join('='))}catch{return ''}};
 const money=v=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(Number(v||0)/100);
 async function api(path,options={}){const method=(options.method||'GET').toUpperCase(),headers={'Content-Type':'application/json'};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=csrf();const r=await fetch('/api'+path,{...options,headers,credentials:'same-origin'}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed ('+r.status+').');return d}
 const status=(msg,bad=false)=>{const n=$('#platform-extra-status');if(n){n.textContent=msg;n.className=bad?'platform-error':'platform-muted'}};
 const date=v=>v?new Date(v).toLocaleString('en-IN'):'—';
 const features=['REFERENCE_PHOTOS','CHEMICAL_CONSENT','TIPS','WORKFORCE','ACCOUNTING_EXPORT','CUSTOMER_IMPORT','MESSAGING_LOCALIZATION','AI_INSIGHTS'];
-let shops=[],plans=[];
+let shops=[],plans=[],root=null;
 function section(title,body){return '<section class="panel px-section"><h2>'+title+'</h2>'+body+'</section>'}
 function render(){
  const root=$('#platform-extras');if(!root)return;
@@ -44,5 +44,5 @@ document.addEventListener('click',async e=>{
 document.addEventListener('change',async e=>{const select=e.target.closest('[data-lead]');if(!select)return;try{await api('/platform-admin/leads/'+select.dataset.lead+'/status',{method:'POST',body:JSON.stringify({status:select.value})});status('Lead status updated.');await load()}catch(x){status(x.message,true)}});
 const style=document.createElement('style');style.textContent='.px-section{margin-top:18px}.px-form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}.px-form label{display:grid;gap:5px;min-width:180px;flex:1}.px-form input{width:100%}.px-features{display:grid;grid-template-columns:repeat(2,minmax(140px,1fr));gap:5px}.px-features label{font-size:11px;white-space:nowrap}.px-features input{width:auto}.px-section td small{display:block;color:#9eada2;margin-top:4px}.px-section table{min-width:780px}.px-section pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#19231d;color:#d7e9d2;border-radius:8px}.px-section code{white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:650px){.px-form{display:grid}.px-features{grid-template-columns:1fr}}';
 document.head.append(style);
-const main=document.querySelector('.platform-shell');if(main){const host=document.createElement('div');host.id='platform-extras';main.append(host);load()}
+const main=document.querySelector('.platform-shell');if(main){const host=document.createElement('div');host.id='platform-extras';main.append(host);root=host;load()}
 })();
