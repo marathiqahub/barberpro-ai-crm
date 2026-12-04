@@ -126,6 +126,7 @@ function createPlatformAdminRouter(pool, tokenService) {
     try {
       await client.query('BEGIN');
       const body = await work(req, client);
+      if (res.headersSent) { await client.query('ROLLBACK'); return; }
       await client.query('COMMIT');
       return res.json(body);
     } catch (error) {
