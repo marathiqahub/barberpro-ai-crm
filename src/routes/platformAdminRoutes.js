@@ -115,7 +115,7 @@ function createPlatformAdminRouter(pool, tokenService) {
 
   const clean = value => typeof value === 'string' ? value.trim() : '';
   const page = value => Math.min(validId(value) || 1, 10000);
-  const like = value => '%' + clean(value).slice(0, 100).replace(/[\\\\%_]/g, '\\\\  return router;
+  const like = value => '%' + clean(value).slice(0, 100) + '%';
 }') + '%';
   const audit = (db, req, action, targetType, targetId, details = {}) => db.query(
     'INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
@@ -143,7 +143,7 @@ function createPlatformAdminRouter(pool, tokenService) {
     const timezone = clean(b.timezone) || 'Asia/Kolkata';
     const ownerEmail = clean(b.ownerEmail).toLowerCase(), ownerName = clean(b.ownerName);
     if (!name || name.length > 160 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 120 ||
-        ownerEmail.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(ownerEmail) || ownerName.length > 120)
+        ownerEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail) || ownerName.length > 120)
       return res.status(400).json({ error: 'Provide a shop name, URL-safe slug and valid owner email.' });
     const zone = await db.query('SELECT 1 FROM pg_timezone_names WHERE name=$1', [timezone]);
     if (!zone.rowCount) return res.status(400).json({ error: 'Timezone must be a valid IANA timezone.' });
@@ -224,7 +224,7 @@ function createPlatformAdminRouter(pool, tokenService) {
 
   router.post('/admins', ...platformAdmin, transaction(async (req, db) => {
     const email = clean(req.body?.email).toLowerCase();
-    if (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       return res.status(400).json({ error: 'Provide a valid email address.' });
     const user = (await db.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE", [email])).rows[0];
     if (!user) return res.status(404).json({ error: 'No active ADMIN account has that email.' });
