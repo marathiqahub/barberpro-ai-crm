@@ -45,6 +45,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
   const remote=await provider('/plans','POST',{period:billingPeriod==='MONTHLY'?'monthly':'yearly',interval:1,item:{name:name.trim(),amount:amountPaise,currency:'INR'},notes:{code}});
   const saved=await pool.query(`INSERT INTO barberpro_subscription_plans(code,name,billing_period,amount_paise,razorpay_plan_id,max_barbers,feature_entitlements)
    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING *`,[code,name.trim(),billingPeriod,amountPaise,remote.id,maxBarbers,JSON.stringify(featureEntitlements)]);
+  await pool.query('INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',[q.user.id,'PLAN_CREATED','PLAN',saved.rows[0].id,JSON.stringify({code,maxBarbers})]);
   s.status(201).json({plan:saved.rows[0]});
  }));
  r.patch('/admin/subscription-plans/:planId',...admin,wrap(async(q,s)=>{
@@ -70,6 +71,7 @@ function createSubscriptionRouter(pool,tokenService,options={}) {
     const out=await client.query(`UPDATE barberpro_subscription_plans SET max_barbers=$2,
       feature_entitlements=COALESCE($3::jsonb,feature_entitlements),updated_at=NOW()
       WHERE id=$1 RETURNING *`,[planId,maxBarbers,features===undefined?null:JSON.stringify(features)]);
+    await client.query('INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',[q.user.id,'PLAN_UPDATED','PLAN',planId,JSON.stringify({maxBarbers,featureEntitlements:features===undefined?null:features})]);
     await client.query('COMMIT');
     return s.json({plan:out.rows[0]});
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
