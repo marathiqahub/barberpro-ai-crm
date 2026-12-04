@@ -245,6 +245,12 @@ const workspacePage = (req, res) => res.sendFile(require('node:path').join(publi
 
 // Keep the legacy /app path working, while sending marketing-site visitors to the
 // dedicated application hostname once the owner has configured the custom domain.
+app.get(['/platform', '/platform-admin'], (req, res) => {
+  if (isMarketingHost(req) && appBaseUrl) return res.redirect(302, appBaseUrl + req.path);
+  res.set('Cache-Control', 'no-store');
+  return res.sendFile(require('node:path').join(publicDir, 'platform-admin.html'));
+});
+
 app.get(['/app', '/app/*'], (req, res) => {
   if (isMarketingHost(req) && appBaseUrl) return res.redirect(302, appBaseUrl + req.originalUrl);
   return workspacePage(req, res);
