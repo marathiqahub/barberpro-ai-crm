@@ -6,7 +6,7 @@ const csrf=()=>{try{return decodeURIComponent((document.cookie.split('; ').find(
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const validColor=value=>/^#[0-9a-f]{6}$/i.test(value);
 async function request(path,options={}){const method=(options.method||'GET').toUpperCase(),headers={'Content-Type':'application/json'};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=csrf();const response=await fetch('/api'+path,{...options,headers,credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Branding request failed.');return data}
-function currentAudience(){if($('#app .customer-shell'))return 'customer';const label=$('#app .shell .heading .eyebrow')?.textContent||'';if(label.includes('BARBER'))return 'barber';if(label.includes('ADMIN'))return 'admin';return null;}
+function currentAudience(){if($('#app .customer-shell'))return 'customer';const label=$('#app .shell .heading .eyebrow')?.textContent||'';const role=label.split('/').pop().trim().toUpperCase();if(role==='BARBER')return 'barber';if(role==='ADMIN')return 'admin';return null;}
 function currentShopId(){
  return $('#book select[name="shopId"]')?.value||$('#work-shop')?.value||$('#bp-audience-shop')?.value||$('#bp-branding-shop')?.value||$('#fd-shop')?.value||'';
 }
