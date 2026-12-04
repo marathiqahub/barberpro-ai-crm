@@ -21,9 +21,13 @@ function applyTheme(branding,shopName){
  const b=branding||{},base=validColor(b.backgroundColor)?b.backgroundColor:'#101613',secondary=validColor(b.backgroundSecondary)?b.backgroundSecondary:'#233B2D',accent=validColor(b.accentColor)?b.accentColor:'#C4E3A5';
  document.documentElement.style.setProperty('--bp-brand-accent',accent);
  document.documentElement.style.setProperty('--bp-brand-primary',accent);
- let background=base;
- if(b.backgroundType==='GRADIENT')background='radial-gradient(ellipse at 80% 0,'+secondary+' 0,transparent 58%),'+base;
- if(b.backgroundType==='IMAGE'&&b.backgroundImageUrl)background='linear-gradient(rgba(12,18,14,.76),rgba(12,18,14,.76)),url("'+b.backgroundImageUrl+'") center/cover fixed';
+ const wash=Math.max(0,Math.min(95,Number(b.wash??70)))/100;
+ const washRgb=currentAudience()==='customer'?'248,245,247':'247,244,238';
+ const overlay='linear-gradient(rgba('+washRgb+','+wash+'),rgba('+washRgb+','+wash+'))';
+ let background;
+ if(b.backgroundType==='GRADIENT')background=overlay+',linear-gradient(135deg,'+base+','+secondary+')';
+ else if(b.backgroundType==='IMAGE'&&b.backgroundImageUrl)background=overlay+',url("'+b.backgroundImageUrl+'") center/cover fixed';
+ else background=overlay+',linear-gradient('+base+','+base+')';
  document.body.style.setProperty('background',background,'important');
  document.querySelectorAll('.customer-shell').forEach(node=>node.style.setProperty('background',background,'important'));
  document.querySelectorAll('.customer-welcome').forEach(node=>node.style.setProperty('background','linear-gradient(115deg,'+base+','+secondary+')','important'));
