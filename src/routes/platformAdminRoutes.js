@@ -43,6 +43,7 @@ function createPlatformAdminRouter(pool, tokenService) {
         COALESCE(staff.staff_count,0)::int AS staff_count,
         COALESCE(services.service_count,0)::int AS service_count,
         COALESCE(appts.appointment_count,0)::int AS appointment_count,
+        (SELECT string_agg(u.email, ', ' ORDER BY u.email) FROM shop_admin_members m JOIN users u ON u.id=m.user_id WHERE m.shop_id=sh.id AND m.is_active=TRUE AND m.role='SHOP_OWNER') AS owners,
         sub.status AS subscription_status,sub.plan_name,sub.plan_code,
         sub.current_end,sub.trial_ends_at
       FROM shops sh
