@@ -239,6 +239,8 @@ function createPlatformAdminRouter(pool, tokenService) {
     if (!userId) return res.status(400).json({ error: 'Invalid user id.' });
     if (userId === Number(req.user.id)) return res.status(409).json({ error: 'You cannot revoke your own platform access.' });
     await db.query("SELECT pg_advisory_xact_lock(hashtext('barberpro:platform:admins'))");
+    const actor = await db.query('SELECT 1 FROM platform_admin_members WHERE user_id=$1 AND is_active=TRUE', [req.user.id]);
+    if (!actor.rowCount) return res.status(403).json({ error: 'Platform administrator access is required.' });
     const active = await db.query('SELECT COUNT(*)::int AS count FROM platform_admin_members WHERE is_active=TRUE');
     if (Number(active.rows[0].count) <= 1) return res.status(409).json({ error: 'At least one platform administrator must remain.' });
     const out = await db.query('UPDATE platform_admin_members SET is_active=FALSE WHERE user_id=$1 AND is_active=TRUE RETURNING user_id', [userId]);
