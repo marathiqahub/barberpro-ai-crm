@@ -455,7 +455,7 @@ function createOperationsRouter(pool, tokenService) {
     if(!await shopAccess(req.user,shopId)) return res.status(404).json({error:'Shop not found.'});
     const result=await pool.query(
       `SELECT a.id,a.shop_id,a.staff_id,st.display_name staff_name,a.service_id,sv.name service_name,
-              sv.duration_minutes,a.customer_id,u.name customer_name,u.email customer_email,
+              sv.duration_minutes,sv.price,a.customer_id,u.name customer_name,u.email customer_email,
               a.starts_at,a.ends_at,a.status,a.customer_notes,a.created_at
        FROM appointments a JOIN shop_staff st ON st.id=a.staff_id
        JOIN services sv ON sv.id=a.service_id JOIN users u ON u.id=a.customer_id
