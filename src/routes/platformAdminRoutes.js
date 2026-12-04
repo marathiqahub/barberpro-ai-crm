@@ -110,6 +110,8 @@ function createPlatformAdminRouter(pool, tokenService) {
       [shopId,isActive]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Shop not found.' });
+    await pool.query('INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.user.id, isActive ? 'SHOP_ACTIVATED' : 'SHOP_DEACTIVATED', 'SHOP', shopId, JSON.stringify({ isActive })]);
     res.json({ shop: result.rows[0] });
   }));
 
