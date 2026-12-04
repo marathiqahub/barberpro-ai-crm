@@ -6,6 +6,7 @@ const csrf=()=>{try{return decodeURIComponent((document.cookie.split('; ').find(
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const validColor=value=>/^#[0-9a-f]{6}$/i.test(value);
 async function request(path,options={}){const method=(options.method||'GET').toUpperCase(),headers={'Content-Type':'application/json'};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=csrf();const response=await fetch('/api'+path,{...options,headers,credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Branding request failed.');return data}
+function currentAudience(){if($('#app .customer-shell'))return 'customer';const label=$('#app .shell .heading .eyebrow')?.textContent||'';if(label.includes('BARBER'))return 'barber';if(label.includes('ADMIN'))return 'admin';return null;}
 function currentShopId(){
  return $('#book select[name="shopId"]')?.value||$('#work-shop')?.value||$('#fd-shop')?.value||$('#bp-branding-shop')?.value||'';
 }
@@ -31,9 +32,9 @@ function applyTheme(branding,shopName){
 let lastShop='',busy=false;
 async function applyForShop(shopId){
  if(!shopId||busy)return;
- if(String(shopId)===lastShop)return;
+ if(String(shopId)+':'+(currentAudience()||'shared')===lastShop)return;
  busy=true;
- try{const data=await request('/shops/'+encodeURIComponent(shopId)+'/branding');applyTheme(data.branding,document.querySelector('#bp-branding-shop option:checked')?.textContent||'Shop');lastShop=String(shopId)}
+ try{const audience=currentAudience(),path=audience?('/shops/'+encodeURIComponent(shopId)+'/branding/audiences/'+audience):('/shops/'+encodeURIComponent(shopId)+'/branding');const data=await request(path);applyTheme(data.branding,document.querySelector('#bp-branding-shop option:checked')?.textContent||'Shop');lastShop=String(shopId)+':'+(audience||'shared')}
  catch(error){console.warn('Shop branding unavailable:',error.message)}
  finally{busy=false}
 }
@@ -83,7 +84,7 @@ function addAdminEditor(){
 function refresh(){
  addAdminEditor();
  const id=currentShopId();
- if(id&&id!==lastShop)applyForShop(id);
+ if(id&&id+':'+(currentAudience()||'shared')!==lastShop)applyForShop(id);
 }
 const observer=new MutationObserver(refresh);observer.observe(app,{childList:true,subtree:true});
 app.addEventListener('change',event=>{if(['book','work-shop','fd-shop'].includes(event.target?.id)||event.target?.name==='shopId'){lastShop='';refresh()}});
