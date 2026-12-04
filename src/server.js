@@ -128,7 +128,13 @@ app.use('/api', (req,res,next) => {
     return authenticateShopAdmin(req,res,()=>requirePlatformAdmin(req,res,next));
   }
   if(path==='/shops' && req.method==='POST'){
-    return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
+    return authenticateShopAdmin(req,res,async()=>{
+      try{
+        const platform=await pool.query('SELECT 1 FROM platform_admin_members WHERE user_id=$1 AND is_active=TRUE',[req.user.id]);
+        if(platform.rowCount)return next();
+        return requireAnyShopAdmin(req,res,next);
+      }catch(error){return next(error)}
+    });
   }
   const anyShopAdminRoutes=new Set([
     '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
