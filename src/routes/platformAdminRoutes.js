@@ -116,7 +116,6 @@ function createPlatformAdminRouter(pool, tokenService) {
   const clean = value => typeof value === 'string' ? value.trim() : '';
   const page = value => Math.min(validId(value) || 1, 10000);
   const like = value => '%' + clean(value).slice(0, 100) + '%';
-}') + '%';
   const audit = (db, req, action, targetType, targetId, details = {}) => db.query(
     'INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
     [req.user.id, action, targetType, targetId, JSON.stringify(details)]
