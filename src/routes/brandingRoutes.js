@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { createShopAdminMiddleware } = require('../auth/shop-admin');
 
@@ -33,6 +34,7 @@ function createBrandingRouter(pool, tokenService) {
   const router=express.Router();
   const {authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
   const requireShopAdmin=createShopAdminMiddleware(pool);
+  const uploadLimiter=rateLimit({windowMs:15*60*1000,limit:60,standardHeaders:'draft-7',legacyHeaders:false,message:{error:'Too many branding changes. Try again later.'}});
   const id=value=>/^[1-9]\d*$/.test(String(value))?Number(value):null;
   const asyncRoute=handler=>(req,res,next)=>Promise.resolve(handler(req,res,next)).catch(next);
   const shopScope=(req,res,next)=>{
@@ -113,6 +115,84 @@ function createBrandingRouter(pool, tokenService) {
       updated_by=$3,updated_at=NOW() WHERE shop_id=$1`,[req.shopScopeId,asset,req.user.id]);
     res.json({message:asset==='logo'?'Shop logo removed.':'Dashboard background removed.'});
   }));
+
+  const audienceName = value => ['CUSTOMER','BARBER','ADMIN'].includes(String(value).toUpperCase()) ? String(value).toUpperCase() : null;
+  router.get('/shops/:shopId/branding/audiences/:audience', asyncRoute(async (req,res) => {
+    const shopId=id(req.params.shopId), audience=audienceName(req.params.audience);
+    if(!shopId||!audience)return res.status(400).json({error:'Invalid shop or branding audience.'});
+    const result=await pool.query(`SELECT s.name,sb.background_type,sb.background_color,sb.background_secondary,sb.accent_color,
+      (sb.logo_data IS NOT NULL) AS has_logo,sb.updated_at AS shared_updated_at,
+      ab.kind,ab.color,ab.color2,ab.wash,ab.updated_at AS audience_updated_at,(ab.image IS NOT NULL) AS has_audience_image
+      FROM shops s LEFT JOIN shop_branding sb ON sb.shop_id=s.id
+      LEFT JOIN shop_branding_audience_backgrounds ab ON ab.shop_id=s.id AND ab.audience=$2
+      WHERE s.id=$1 AND s.is_active=TRUE`,[shopId,audience]);
+    if(!result.rowCount)return res.status(404).json({error:'Active shop not found.'});
+    const row=result.rows[0],useAudience=Boolean(row.kind),type=useAudience?row.kind:(row.background_type||'GRADIENT');
+    const version=row.audience_updated_at?new Date(row.audience_updated_at).getTime():0;
+    const sharedVersion=row.shared_updated_at?new Date(row.shared_updated_at).getTime():0;
+    const backgroundImageUrl=type==='IMAGE'
+      ? (useAudience&&row.has_audience_image?'/api/shops/'+shopId+'/branding/audiences/'+audience.toLowerCase()+'/assets/background?v='+version
+        : '/api/shops/'+shopId+'/branding/assets/background?v='+sharedVersion)
+      : null;
+    res.set('Cache-Control','no-store');
+    return res.json({branding:{
+      shopName:row.name,backgroundType:type,
+      backgroundColor:useAudience?(row.color||'#101613'):(row.background_color||'#101613'),
+      backgroundSecondary:useAudience?(row.color2||'#233B2D'):(row.background_secondary||'#233B2D'),
+      accentColor:row.accent_color||'#C4E3A5',wash:useAudience?Number(row.wash??70):70,
+      logoUrl:row.has_logo?'/api/shops/'+shopId+'/branding/assets/logo?v='+sharedVersion:null,
+      backgroundImageUrl
+    }});
+  }));
+
+  router.get('/shops/:shopId/branding/audiences/:audience/assets/background', asyncRoute(async(req,res)=>{
+    const shopId=id(req.params.shopId),audience=audienceName(req.params.audience);
+    if(!shopId||!audience)return res.sendStatus(404);
+    const result=await pool.query(`SELECT ab.image,ab.mime FROM shop_branding_audience_backgrounds ab
+      JOIN shops s ON s.id=ab.shop_id WHERE ab.shop_id=$1 AND ab.audience=$2 AND s.is_active=TRUE AND ab.kind='IMAGE'`,[shopId,audience]);
+    if(!result.rowCount||!result.rows[0].image)return res.sendStatus(404);
+    const image=result.rows[0].image;
+    res.set({'Content-Type':result.rows[0].mime,'Content-Length':String(image.length),'Cache-Control':'public, max-age=300',
+      'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"});
+    return res.send(image);
+  }));
+
+  router.put('/admin/shops/:shopId/branding/audiences/:audience', ...admin, uploadLimiter, asyncRoute(async(req,res)=>{
+    const audience=audienceName(req.params.audience),b=req.body||{},type=b.type;
+    if(!audience)return res.status(400).json({error:'Audience must be customer, barber or admin.'});
+    if(!['COLOR','GRADIENT','IMAGE'].includes(type))return res.status(400).json({error:'type must be COLOR, GRADIENT or IMAGE.'});
+    const wash=b.wash===undefined?70:b.wash;
+    if(!Number.isInteger(wash)||wash<0||wash>95)return res.status(400).json({error:'wash must be a whole number from 0 to 95.'});
+    const color=b.color, color2=b.color2;
+    if(type!=='IMAGE'&&!HEX.test(color||''))return res.status(400).json({error:'color must be a six-digit hex colour.'});
+    if(type==='GRADIENT'&&!HEX.test(color2||''))return res.status(400).json({error:'color2 must be a six-digit hex colour.'});
+    let image=null,mime=null;
+    if(type==='IMAGE'&&b.dataUrl!==undefined){
+      const parsed=decodeImage(b.dataUrl,MAX_BACKGROUND_BYTES);
+      if(parsed.error)return res.status(400).json({error:parsed.error});
+      image=parsed.data;mime=parsed.mime;
+    }
+    if(type==='IMAGE'&&!image){
+      const existing=await pool.query('SELECT 1 FROM shop_branding_audience_backgrounds WHERE shop_id=$1 AND audience=$2 AND kind=\'IMAGE\' AND image IS NOT NULL',[req.shopScopeId,audience]);
+      if(!existing.rowCount)return res.status(400).json({error:'Choose an image file before selecting an image background.'});
+    }
+    await pool.query(`INSERT INTO shop_branding_audience_backgrounds(shop_id,audience,kind,color,color2,image,mime,wash,updated_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT(shop_id,audience) DO UPDATE SET kind=EXCLUDED.kind,color=EXCLUDED.color,color2=EXCLUDED.color2,
+      image=CASE WHEN EXCLUDED.kind='IMAGE' AND EXCLUDED.image IS NULL THEN shop_branding_audience_backgrounds.image ELSE EXCLUDED.image END,
+      mime=CASE WHEN EXCLUDED.kind='IMAGE' AND EXCLUDED.mime IS NULL THEN shop_branding_audience_backgrounds.mime ELSE EXCLUDED.mime END,
+      wash=EXCLUDED.wash,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,
+      [req.shopScopeId,audience,type,type==='IMAGE'?null:color?.toLowerCase(),type==='GRADIENT'?color2.toLowerCase():null,image,mime,wash,req.user.id]);
+    return res.status(200).json({saved:true,audience});
+  }));
+
+  router.delete('/admin/shops/:shopId/branding/audiences/:audience', ...admin, uploadLimiter, asyncRoute(async(req,res)=>{
+    const audience=audienceName(req.params.audience);
+    if(!audience)return res.status(400).json({error:'Invalid branding audience.'});
+    await pool.query('DELETE FROM shop_branding_audience_backgrounds WHERE shop_id=$1 AND audience=$2',[req.shopScopeId,audience]);
+    return res.json({removed:true,audience});
+  }));
+
   return router;
 }
 module.exports={createBrandingRouter,decodeImage};

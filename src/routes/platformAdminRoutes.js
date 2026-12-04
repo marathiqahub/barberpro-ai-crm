@@ -1,6 +1,8 @@
 'use strict';
 
 const express = require('express');
+const crypto = require('node:crypto');
+const argon2 = require('argon2');
 const { createAuthMiddleware } = require('../auth/middleware');
 const { createPlatformAdminMiddleware } = require('../auth/platform-admin');
 
@@ -37,10 +39,11 @@ function createPlatformAdminRouter(pool, tokenService) {
 
   router.get('/shops', ...platformAdmin, asyncRoute(async (req, res) => {
     const result = await pool.query(`
-      SELECT sh.id,sh.name,sh.slug,sh.address,sh.phone,sh.timezone,sh.is_active,sh.created_at,
+      SELECT sh.id,sh.name,sh.slug,sh.address,sh.phone,sh.timezone,sh.is_active,sh.platform_suspended_at,sh.platform_suspension_reason,sh.created_at,
         COALESCE(staff.staff_count,0)::int AS staff_count,
         COALESCE(services.service_count,0)::int AS service_count,
         COALESCE(appts.appointment_count,0)::int AS appointment_count,
+        (SELECT string_agg(u.email, ', ' ORDER BY u.email) FROM shop_admin_members m JOIN users u ON u.id=m.user_id WHERE m.shop_id=sh.id AND m.is_active=TRUE AND m.role='SHOP_OWNER') AS owners,
         sub.status AS subscription_status,sub.plan_name,sub.plan_code,
         sub.current_end,sub.trial_ends_at
       FROM shops sh
@@ -107,7 +110,168 @@ function createPlatformAdminRouter(pool, tokenService) {
       [shopId,isActive]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Shop not found.' });
+    await pool.query('INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.user.id, isActive ? 'SHOP_ACTIVATED' : 'SHOP_DEACTIVATED', 'SHOP', shopId, JSON.stringify({ isActive })]);
     res.json({ shop: result.rows[0] });
+  }));
+
+
+  const clean = value => typeof value === 'string' ? value.trim() : '';
+  const page = value => Math.min(validId(value) || 1, 10000);
+  const like = value => '%' + clean(value).slice(0, 100) + '%';
+  const audit = (db, req, action, targetType, targetId, details = {}) => db.query(
+    'INSERT INTO platform_audit_events(actor_user_id,action,target_type,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',
+    [req.user.id, action, targetType, targetId, JSON.stringify(details)]
+  );
+  const transaction = work => asyncRoute(async (req, res) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const body = await work(req, client);
+      if (res.headersSent) { await client.query('ROLLBACK'); return; }
+      await client.query('COMMIT');
+      return res.json(body);
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      if (error.code === '23505') return res.status(409).json({ error: 'That record already exists.' });
+      throw error;
+    } finally { client.release(); }
+  });
+
+  router.post('/shops', ...platformAdmin, transaction(async (req, db) => {
+    const b = req.body || {};
+    const name = clean(b.name), slug = clean(b.slug).toLowerCase();
+    const timezone = clean(b.timezone) || 'Asia/Kolkata';
+    const ownerEmail = clean(b.ownerEmail).toLowerCase(), ownerName = clean(b.ownerName);
+    if (!name || name.length > 160 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 120 ||
+        ownerEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail) || ownerName.length > 120)
+      return res.status(400).json({ error: 'Provide a shop name, URL-safe slug and valid owner email.' });
+    const zone = await db.query('SELECT 1 FROM pg_timezone_names WHERE name=$1', [timezone]);
+    if (!zone.rowCount) return res.status(400).json({ error: 'Timezone must be a valid IANA timezone.' });
+    let owner = (await db.query('SELECT id,role,is_active FROM users WHERE lower(email)=$1 FOR UPDATE', [ownerEmail])).rows[0];
+    let activation = null;
+    if (owner && (owner.role !== 'ADMIN' || !owner.is_active))
+      return res.status(409).json({ error: 'That email belongs to an account that is not an active ADMIN.' });
+    if (!owner) {
+      if (!ownerName) return res.status(400).json({ error: 'Owner name is required for a new owner account.' });
+      const hash = await argon2.hash(crypto.randomBytes(48).toString('base64url'), { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+      owner = (await db.query("INSERT INTO users(name,email,password_hash,role,is_active) VALUES($1,$2,$3,'ADMIN',FALSE) RETURNING id",
+        [ownerName, ownerEmail, hash])).rows[0];
+      const token = crypto.randomBytes(32).toString('base64url');
+      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      await db.query('INSERT INTO account_activation_tokens(user_id,token_hash,expires_at) VALUES($1,$2,$3)',
+        [owner.id, crypto.createHash('sha256').update(token).digest('hex'), expiresAt]);
+      activation = { email: ownerEmail, token, expiresAt };
+    }
+    const shop = (await db.query('INSERT INTO shops(name,slug,timezone) VALUES($1,$2,$3) RETURNING id,name,slug,timezone',
+      [name, slug, timezone])).rows[0];
+    await db.query("INSERT INTO shop_admin_members(shop_id,user_id,role,created_by) VALUES($1,$2,'SHOP_OWNER',$3) ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER',is_active=TRUE",
+      [shop.id, owner.id, req.user.id]);
+    await db.query("INSERT INTO shop_billing_members(shop_id,user_id,role) VALUES($1,$2,'SHOP_OWNER') ON CONFLICT(shop_id,user_id) DO UPDATE SET role='SHOP_OWNER'",
+      [shop.id, owner.id]);
+    await audit(db, req, 'SHOP_CREATED', 'SHOP', shop.id, { name, slug, ownerEmail });
+    return { shop, activation };
+  }));
+
+  router.post('/shops/:shopId/suspension', ...platformAdmin, transaction(async (req, db) => {
+    const shopId = validId(req.params.shopId), suspended = req.body?.suspended, reason = clean(req.body?.reason);
+    if (!shopId || typeof suspended !== 'boolean' || reason.length > 500 || (suspended && !reason))
+      return res.status(400).json({ error: 'Provide suspended (true or false); suspending requires a reason up to 500 characters.' });
+    const shop = (await db.query('SELECT is_active,platform_suspended_at FROM shops WHERE id=$1 FOR UPDATE', [shopId])).rows[0];
+    if (!shop) return res.status(404).json({ error: 'Shop not found.' });
+    if (Boolean(shop.platform_suspended_at) === suspended)
+      return res.status(409).json({ error: suspended ? 'Shop is already suspended.' : 'Shop is not suspended.' });
+    if (suspended) {
+      await db.query('UPDATE shops SET active_before_suspension=is_active,platform_suspended_at=NOW(),platform_suspension_reason=$2,updated_at=NOW() WHERE id=$1',
+        [shopId, reason]);
+    } else {
+      await db.query('UPDATE shops SET is_active=COALESCE(active_before_suspension,TRUE),platform_suspended_at=NULL,platform_suspension_reason=NULL,active_before_suspension=NULL,updated_at=NOW() WHERE id=$1',
+        [shopId]);
+    }
+    await audit(db, req, suspended ? 'SHOP_SUSPENDED' : 'SHOP_REACTIVATED', 'SHOP', shopId, { reason });
+    return { shopId, suspended };
+  }));
+
+  router.get('/users', ...platformAdmin, asyncRoute(async (req, res) => {
+    const result = await pool.query(`SELECT u.id,u.name,u.email,u.role,u.is_active,u.created_at,
+      EXISTS(SELECT 1 FROM platform_admin_members p WHERE p.user_id=u.id AND p.is_active) AS is_platform_admin,
+      EXISTS(SELECT 1 FROM account_activation_tokens t WHERE t.user_id=u.id AND t.consumed_at IS NULL AND t.expires_at>NOW()) AS pending_activation
+      FROM users u WHERE u.name ILIKE $1 OR u.email ILIKE $1
+      ORDER BY u.created_at DESC,u.id DESC LIMIT 50 OFFSET $2`, [like(req.query.q), (page(req.query.page)-1)*50]);
+    res.json({ users: result.rows, pageSize: 50 });
+  }));
+
+  router.post('/users/:userId/status', ...platformAdmin, transaction(async (req, db) => {
+    const userId = validId(req.params.userId), isActive = req.body?.isActive;
+    if (!userId || typeof isActive !== 'boolean') return res.status(400).json({ error: 'Provide isActive (true or false).' });
+    if (userId === Number(req.user.id)) return res.status(409).json({ error: 'You cannot change your own account status.' });
+    const user = (await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId])).rows[0];
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    const platform = await db.query('SELECT 1 FROM platform_admin_members WHERE user_id=$1 AND is_active', [userId]);
+    if (platform.rowCount) return res.status(409).json({ error: 'Revoke platform access before changing this account.' });
+    const pending = await db.query('SELECT 1 FROM account_activation_tokens WHERE user_id=$1 AND consumed_at IS NULL AND expires_at>NOW()', [userId]);
+    if (pending.rowCount) return res.status(409).json({ error: 'This account has not completed activation yet.' });
+    await db.query('UPDATE users SET is_active=$2,updated_at=NOW() WHERE id=$1', [userId, isActive]);
+    if (!isActive) await db.query('UPDATE refresh_tokens SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL', [userId]);
+    await audit(db, req, isActive ? 'USER_ACTIVATED' : 'USER_DEACTIVATED', 'USER', userId);
+    return { userId, isActive };
+  }));
+
+  router.get('/admins', ...platformAdmin, asyncRoute(async (req, res) => {
+    const result = await pool.query(`SELECT u.id,u.name,u.email,p.created_at FROM platform_admin_members p
+      JOIN users u ON u.id=p.user_id WHERE p.is_active ORDER BY u.email`);
+    res.json({ admins: result.rows, currentUserId: req.user.id });
+  }));
+
+  router.post('/admins', ...platformAdmin, transaction(async (req, db) => {
+    const email = clean(req.body?.email).toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      return res.status(400).json({ error: 'Provide a valid email address.' });
+    const user = (await db.query("SELECT id FROM users WHERE lower(email)=$1 AND role='ADMIN' AND is_active=TRUE", [email])).rows[0];
+    if (!user) return res.status(404).json({ error: 'No active ADMIN account has that email.' });
+    await db.query('INSERT INTO platform_admin_members(user_id,created_by) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET is_active=TRUE',
+      [user.id, req.user.id]);
+    await audit(db, req, 'PLATFORM_ADMIN_GRANTED', 'USER', user.id, { email });
+    return { userId: user.id };
+  }));
+
+  router.delete('/admins/:userId', ...platformAdmin, transaction(async (req, db) => {
+    const userId = validId(req.params.userId);
+    if (!userId) return res.status(400).json({ error: 'Invalid user id.' });
+    if (userId === Number(req.user.id)) return res.status(409).json({ error: 'You cannot revoke your own platform access.' });
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('barberpro:platform:admins'))");
+    const actor = await db.query('SELECT 1 FROM platform_admin_members WHERE user_id=$1 AND is_active=TRUE', [req.user.id]);
+    if (!actor.rowCount) return res.status(403).json({ error: 'Platform administrator access is required.' });
+    const active = await db.query('SELECT COUNT(*)::int AS count FROM platform_admin_members WHERE is_active=TRUE');
+    if (Number(active.rows[0].count) <= 1) return res.status(409).json({ error: 'At least one platform administrator must remain.' });
+    const out = await db.query('UPDATE platform_admin_members SET is_active=FALSE WHERE user_id=$1 AND is_active=TRUE RETURNING user_id', [userId]);
+    if (!out.rowCount) return res.status(404).json({ error: 'Platform administrator not found.' });
+    await audit(db, req, 'PLATFORM_ADMIN_REVOKED', 'USER', userId);
+    return { userId };
+  }));
+
+  router.get('/leads', ...platformAdmin, asyncRoute(async (req, res) => {
+    const result = await pool.query(`SELECT id,name,shop_name,phone,email,segment,plan,message,status,created_at
+      FROM marketing_leads ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $1`, [(page(req.query.page)-1)*50]);
+    res.json({ leads: result.rows, statuses: ['NEW','CONTACTED','QUALIFIED','CLOSED','SPAM'], pageSize: 50 });
+  }));
+
+  router.post('/leads/:leadId/status', ...platformAdmin, transaction(async (req, db) => {
+    const leadId = validId(req.params.leadId), status = req.body?.status;
+    if (!leadId || !['NEW','CONTACTED','QUALIFIED','CLOSED','SPAM'].includes(status))
+      return res.status(400).json({ error: 'Invalid lead status.' });
+    const out = await db.query('UPDATE marketing_leads SET status=$2 WHERE id=$1 RETURNING id', [leadId, status]);
+    if (!out.rowCount) return res.status(404).json({ error: 'Lead not found.' });
+    await audit(db, req, 'LEAD_STATUS_CHANGED', 'LEAD', leadId, { status });
+    return { leadId, status };
+  }));
+
+  router.get('/audit', ...platformAdmin, asyncRoute(async (req, res) => {
+    const result = await pool.query(`SELECT e.id,e.action,e.target_type,e.target_id,e.details,e.created_at,u.email AS actor
+      FROM platform_audit_events e LEFT JOIN users u ON u.id=e.actor_user_id
+      ORDER BY e.id DESC LIMIT 50 OFFSET $1`, [(page(req.query.page)-1)*50]);
+    res.json({ events: result.rows, pageSize: 50 });
   }));
 
   return router;
