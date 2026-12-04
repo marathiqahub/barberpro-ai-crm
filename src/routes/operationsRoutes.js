@@ -447,7 +447,7 @@ function createOperationsRouter(pool, tokenService) {
       return res.status(created?201:200).json({customer,created,message:created?'Customer added. They can claim the account by registering with this email.':'Existing customer linked to this shop.'});
     } catch(error) {await client.query('ROLLBACK').catch(()=>{});if(error.code==='23505')return res.status(409).json({error:'Customer email already exists.'});throw error;} finally {client.release();}
   }));
-  router.get('/front-desk/appointments', ...frontDeskRoles, asyncRoute(async(req,res)=>{
+  router.get('/front-desk/staff', ...frontDeskRoles, asyncRoute(async(req,res)=>{\n    const shopId=id(req.query.shopId);\n    if(!shopId||!await shopAccess(req.user,shopId)) return res.status(404).json({error:'Shop not found.'});\n    const result=await pool.query('SELECT id,display_name FROM shop_staff WHERE shop_id=$1 AND is_active=TRUE ORDER BY display_name',[shopId]);\n    res.json({shopId,staff:result.rows});\n  }));\n\n  router.get('/front-desk/appointments', ...frontDeskRoles, asyncRoute(async(req,res)=>{
     const shopId=id(req.query.shopId), from=req.query.from, to=req.query.to;
     if(!shopId || !validDate(from) || !validDate(to) || from>to ||
        (new Date(to+'T00:00:00Z')-new Date(from+'T00:00:00Z'))/86400000>31)
