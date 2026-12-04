@@ -23,6 +23,8 @@ const { createWhatsAppAutomationRouter } = require('./routes/whatsappAutomationR
 const { createRetentionRouter } = require('./routes/retentionRoutes');
 const { createAdvancedRouter } = require('./routes/advancedRoutes');
 const { createSubscriptionRouter } = require('./routes/subscriptionRoutes');
+const { createBrandingRouter } = require('./routes/brandingRoutes');
+const { createPlatformRouter } = require('./routes/platformRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
 const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
@@ -163,6 +165,8 @@ if (apiDocsEnabled) {
 }
 
 app.use('/api/auth', createAuthRouter(pool));
+app.use('/api/platform', createPlatformRouter(pool, bookingTokens));
+app.use('/api', createBrandingRouter(pool, bookingTokens));
 app.use('/api', createSubscriptionRouter(pool, bookingTokens));
 app.use('/api/operator', createOperatorRouter(pool));
 app.use('/api', createBookingRouter(pool, bookingTokens));
@@ -244,6 +248,10 @@ const workspacePage = (req, res) => res.sendFile(require('node:path').join(publi
 app.get(['/app', '/app/*'], (req, res) => {
   if (isMarketingHost(req) && appBaseUrl) return res.redirect(302, appBaseUrl + req.originalUrl);
   return workspacePage(req, res);
+});
+app.get('/platform', (req, res) => {
+  if (isMarketingHost(req) && appBaseUrl) return res.redirect(302, appBaseUrl + '/platform');
+  return res.sendFile(require('node:path').join(publicDir, 'platform.html'));
 });
 app.get('/demo', (req, res) => {
   if (isAppHost(req) && marketingBaseUrl) return res.redirect(302, marketingBaseUrl + '/demo');

@@ -1,0 +1,20 @@
+/* Per-shop logo, background and the shop-admin branding editor */
+#bp-backdrop{position:fixed;inset:0;z-index:-1;background-size:cover;background-position:center;pointer-events:none}
+body.bp-has-bg:has(#app){background:transparent!important}
+body.bp-has-bg .customer-shell{background:transparent!important}
+body.bp-has-bg .shell .heading,body.bp-has-bg .customer-section-head{background:#ffffffe6;color:#141414;border-radius:14px;padding:14px 18px}
+.bp-shop-brand{display:inline-flex;align-items:center;gap:10px;color:#fff!important;font-weight:800;text-decoration:none;min-width:0}
+.bp-shop-brand img{height:44px;max-width:130px;object-fit:contain;background:#fff;border-radius:8px;padding:3px}
+.bp-shop-brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.bp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:14px}
+.bp-card{display:flex;flex-direction:column;gap:12px;border:1px solid #8884;border-radius:12px;padding:16px}
+.bp-card h3{margin:0;font-size:15px}
+.bp-card label[hidden],.bp-card button[hidden]{display:none}
+.bp-card input[type=color]{height:42px;padding:4px}
+.bp-card input[type=range]{padding:0}
+.bp-card .actions{margin-top:auto}
+.bp-card .actions .bp-secondary{background:transparent;color:inherit;border:1px solid #8888}
+.bp-preview-logo{height:64px;max-width:100%;object-fit:contain;align-self:flex-start;background:#fff;border-radius:8px;padding:4px}
+.bp-shop-picker{max-width:320px}
+.bp-switch{width:auto;max-width:240px}
+@media(max-width:650px){.bp-shop-brand span{display:none}.bp-shop-brand img{max-width:80px;height:38px}}
