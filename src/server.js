@@ -120,13 +120,15 @@ app.use('/api', (req,res,next) => {
     });
   }
   const platformOnly =
-    (path==='/shops' && req.method==='POST') ||
     (path==='/admin/subscription-plans' && req.method==='POST') ||
     (isSubscriptionPlanPatchPath(path) && req.method==='PATCH') ||
     (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
     (path==='/marketing/leads' && req.method==='GET');
   if(platformOnly){
     return authenticateShopAdmin(req,res,()=>requirePlatformAdmin(req,res,next));
+  }
+  if(path==='/shops' && req.method==='POST'){
+    return authenticateShopAdmin(req,res,()=>requireAnyShopAdmin(req,res,next));
   }
   const anyShopAdminRoutes=new Set([
     '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
