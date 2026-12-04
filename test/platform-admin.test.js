@@ -20,3 +20,8 @@ test('explicit platform administrator membership is accepted',async()=>{
  const result=await invoke({id:1,role:'ADMIN'},[{}]);
  assert.equal(result.nextCalled,true);
 });
+test('non-ADMIN users are rejected instead of passed through',async()=>{
+ const result=await invoke({id:2,role:'CUSTOMER'},[{}]);
+ assert.equal(result.statusCode,403);
+ assert.equal(result.nextCalled,false);
+});

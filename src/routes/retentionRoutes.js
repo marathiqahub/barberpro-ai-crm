@@ -311,7 +311,8 @@ function createRetentionRouter(pool, tokens) {
     const request=id(q.params.requestId),status=q.body?.status,note=typeof q.body?.resolutionNote==='string'?q.body.resolutionNote.trim():null;
     if(!request||!['IN_REVIEW','COMPLETED','REJECTED'].includes(status)||(note&&note.length>1000))return s.status(400).json({error:'Invalid request status or resolution note.'});
     const x=await pool.query(`UPDATE shop_data_rights_requests SET status=$2,resolution_note=$3,reviewed_by=$4,resolved_at=CASE WHEN $2 IN('COMPLETED','REJECTED') THEN NOW() ELSE NULL END
-      WHERE id=$1 RETURNING id,request_type,status,resolution_note,requested_at,resolved_at`,[request,status,note,q.user.id]);
+      WHERE id=$1 AND EXISTS(SELECT 1 FROM shop_admin_members m WHERE m.shop_id=shop_data_rights_requests.shop_id AND m.user_id=$4 AND m.is_active=TRUE)
+      RETURNING id,request_type,status,resolution_note,requested_at,resolved_at`,[request,status,note,q.user.id]);
     if(!x.rowCount)return s.status(404).json({error:'Data-rights request not found.'});s.json({request:x.rows[0],dataDeleted:false});
   }));
 
