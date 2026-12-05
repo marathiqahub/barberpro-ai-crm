@@ -76,6 +76,31 @@ function build(){
   });
   grid.append(card);
  });
+ // The advanced operations panel contains several independent workflows.
+ // Give each H3 subsection its own shortcut instead of hiding them behind one card.
+ panels.forEach((panel,panelIndex)=>{
+  if(!panel.classList.contains('advanced-panel'))return;
+  const parentTitle=panel.querySelector(':scope > h2')?.textContent?.trim()||'Shop operations';
+  [...panel.querySelectorAll(':scope > h3')].forEach((subheading,subIndex)=>{
+   const key='sub-'+panelIndex+'-'+subIndex;
+   if([...grid.querySelectorAll('[data-panel-key]')].some(x=>x.dataset.panelKey===key))return;
+   const title=subheading.textContent.trim();
+   const card=document.createElement('button');card.type='button';card.className='shop-admin-feature-card';card.dataset.panelKey=key;
+   const icon=document.createElement('span');icon.className='shop-admin-feature-icon';icon.setAttribute('aria-hidden','true');icon.textContent=icons[(panels.length+subIndex)%icons.length];
+   const copy=document.createElement('span');copy.className='shop-admin-feature-copy';
+   const name=document.createElement('strong');name.textContent=title;
+   const detail=document.createElement('small');detail.textContent=descriptions[title]||'Part of '+parentTitle;
+   copy.append(name,detail);
+   const arrow=document.createElement('span');arrow.className='shop-admin-feature-arrow';arrow.setAttribute('aria-hidden','true');arrow.textContent='›';
+   card.append(icon,copy,arrow);
+   card.addEventListener('click',()=>{
+    panels.forEach(p=>{const d=p.querySelector(':scope > details.admin-panel-details');if(d)d.open=p===panel;p.removeAttribute('aria-current')});
+    panel.setAttribute('aria-current','true');
+    subheading.scrollIntoView({behavior:'smooth',block:'start'});
+   });
+   grid.append(card);
+  });
+ });
 }
 const observer=new MutationObserver(()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;build()})});
 observer.observe(app,{childList:true,subtree:true});
