@@ -218,7 +218,7 @@ function createAdvancedRouter(pool,tokenService){
     const conflict=await c.query(`SELECT 1 FROM appointments WHERE staff_id=$1 AND status IN('BOOKED','CONFIRMED')
      AND tstzrange(starts_at,buffer_ends_at,'[)') && tstzrange($2,$3,'[)') LIMIT 1`,[x.staff_id,x.starts_at,x.ends_at]);
     if(conflict.rowCount){await c.query('ROLLBACK');return s.status(409).json({error:'Cannot approve time off while the barber has booked appointments in that period.'});}
-    await c.query('INSERT INTO staff_time_off(staff_id,starts_at,ends_at,reason) VALUES($1,$2,$3,$4)',[x.staff_id,x.starts_at,x.ends_at,x.reason||'Approved time off']);
+    await c.query('INSERT INTO staff_time_off(staff_id,starts_at,ends_at,reason) VALUES($1,$2,$3,$4)',[x.staff_id,x.starts_at,x.ends_at,String(x.reason||'Approved time off').slice(0,240)]);
    }
    if(decision==='APPROVED'&&x.request_type==='SWAP'){
     const date=new Date(new Date(x.starts_at).getTime()+19800000).toISOString().slice(0,10);
