@@ -1,7 +1,7 @@
 -- Kimaya shop-scoped gift cards with a payment intent and immutable balance ledger.
 CREATE TABLE IF NOT EXISTS shop_gift_card_settings (
   shop_id BIGINT PRIMARY KEY REFERENCES shops(id) ON DELETE CASCADE,
-  currency CHAR(3) NOT NULL DEFAULT 'INR' CHECK (currency ~ '^[A-Z]{3}$'),
+  currency CHAR(3) NOT NULL DEFAULT 'INR' CHECK (currency IN ('INR','USD','CAD','AUD')),
   min_amount_minor BIGINT NOT NULL DEFAULT 50000 CHECK (min_amount_minor >= 100),
   max_amount_minor BIGINT NOT NULL DEFAULT 1000000 CHECK (max_amount_minor >= min_amount_minor),
   denominations_minor BIGINT[] NOT NULL DEFAULT ARRAY[50000,100000]::BIGINT[],
