@@ -10,7 +10,7 @@ function createGiftCardRouter(pool,tokenService,options={}){
  const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
  const validId=v=>/^[1-9]\d*$/.test(String(v))&&Number.isSafeInteger(Number(v));
  const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
- const code=()=>{const raw=crypto.randomBytes(18).toString('hex').toUpperCase();return 'KIMAYA-'+raw.match(/.{1,6}/g).join('-')};
+ const code=orderId=>'KIMAYA-'+crypto.createHmac('sha256',env.GIFT_CARD_CODE_SECRET||env.RAZORPAY_KEY_SECRET||'').update('kimaya-gift-card:'+orderId).digest('hex').toUpperCase().match(/.{1,6}/g).slice(0,6).join('-');
  async function razorpay(path,method,body){
   if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET)throw Object.assign(new Error('Razorpay is not configured.'),{status:503});
   const r=await fetchImpl('https://api.razorpay.com/v1'+path,{method,headers:{Authorization:'Basic '+Buffer.from(env.RAZORPAY_KEY_ID+':'+env.RAZORPAY_KEY_SECRET).toString('base64'),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
@@ -25,7 +25,7 @@ function createGiftCardRouter(pool,tokenService,options={}){
   const locked=await client.query('SELECT * FROM shop_gift_card_orders WHERE id=$1 FOR UPDATE',[order.id]);
   const row=locked.rows[0];if(!row)throw Object.assign(new Error('Gift-card order not found.'),{status:404});
   if(row.status==='PAID'&&row.gift_card_id)return {giftCardId:Number(row.gift_card_id),code:null,alreadyIssued:true};
-  const rawCode=code(),digest=hash(rawCode);
+  const rawCode=code(row.id),digest=hash(rawCode);
   const card=await client.query(`INSERT INTO shop_gift_cards(shop_id,order_id,purchaser_id,recipient_name,recipient_email,recipient_phone,code_hash,code_hint,currency,initial_amount_minor,balance_minor)
    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) RETURNING id,shop_id,recipient_name,recipient_email,currency,initial_amount_minor,balance_minor,status,created_at`,
    [row.shop_id,row.id,row.purchaser_id,row.recipient_name,row.recipient_email,row.recipient_phone,digest,rawCode.slice(-4),row.currency,row.amount_minor]);
@@ -76,9 +76,9 @@ function createGiftCardRouter(pool,tokenService,options={}){
   catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
  }));
  router.get('/mine',...customer,wrap(async(req,res)=>{
-  const r=await pool.query(`SELECT c.id,c.shop_id,s.name shop_name,c.recipient_name,c.recipient_email,c.code_hint,c.currency,c.initial_amount_minor,c.balance_minor,c.status,c.expires_at,c.created_at
-   FROM shop_gift_cards c JOIN shops s ON s.id=c.shop_id WHERE c.purchaser_id=$1 OR lower(c.recipient_email)=lower($2) ORDER BY c.created_at DESC`,[req.user.id,req.user.email]);
-  res.json({giftCards:r.rows});
+  const r=await pool.query(`SELECT c.id,c.shop_id,s.name shop_name,c.recipient_name,c.recipient_email,c.code_hint,c.currency,c.initial_amount_minor,c.balance_minor,c.status,c.expires_at,c.created_at,o.id order_id
+   FROM shop_gift_cards c JOIN shops s ON s.id=c.shop_id JOIN shop_gift_card_orders o ON o.id=c.order_id WHERE c.purchaser_id=$1 OR lower(c.recipient_email)=lower($2) ORDER BY c.created_at DESC`,[req.user.id,req.user.email]);
+  res.json({giftCards:r.rows.map(({order_id,...card})=>({...card,code:code(order_id)}))});
  }));
  router.get('/admin/shops/:shopId',...admin,wrap(async(req,res)=>{
   const shopId=Number(req.params.shopId);if(!validId(shopId)||!await shopAdmin(req,shopId))return res.status(403).json({error:'Shop administrator access is required.'});
