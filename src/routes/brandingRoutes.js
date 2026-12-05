@@ -7,8 +7,8 @@ const { createShopAdminMiddleware } = require('../auth/shop-admin');
 
 const IMAGE_TYPES = new Set(['image/png','image/jpeg','image/webp']);
 const HEX = /^#[0-9a-fA-F]{6}$/;
-const MAX_LOGO_BYTES = 512 * 1024;
-const MAX_BACKGROUND_BYTES = 2 * 1024 * 1024;
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const MAX_BACKGROUND_BYTES = 5 * 1024 * 1024;
 
 function decodeImage(value, maxBytes) {
   if (typeof value !== 'string' || value.length > Math.ceil(maxBytes * 4 / 3) + 8) return { error: 'Image is missing or exceeds the upload limit.' };
@@ -161,7 +161,7 @@ function createBrandingRouter(pool, tokenService) {
     const audience=audienceName(req.params.audience),b=req.body||{},type=b.type;
     if(!audience)return res.status(400).json({error:'Audience must be customer, barber or admin.'});
     if(!['COLOR','GRADIENT','IMAGE'].includes(type))return res.status(400).json({error:'type must be COLOR, GRADIENT or IMAGE.'});
-    const wash=b.wash===undefined?70:b.wash;
+    const wash=b.wash===undefined?15:b.wash;
     if(!Number.isInteger(wash)||wash<0||wash>95)return res.status(400).json({error:'wash must be a whole number from 0 to 95.'});
     const color=b.color, color2=b.color2;
     if(type!=='IMAGE'&&!HEX.test(color||''))return res.status(400).json({error:'color must be a six-digit hex colour.'});

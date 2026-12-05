@@ -58,7 +58,7 @@ app.use(helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", 'h
 const bookingTokens = createTokenService(loadAuthConfig());
 const paymentRouter = createPaymentRouter(pool, bookingTokens);
 app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
-app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+app.use(express.json({ limit: '8mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
 
 const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
 const requireShopAdmin = createShopAdminMiddleware(pool);
@@ -120,13 +120,21 @@ app.use('/api', (req,res,next) => {
     });
   }
   const platformOnly =
-    (path==='/shops' && req.method==='POST') ||
     (path==='/admin/subscription-plans' && req.method==='POST') ||
     (isSubscriptionPlanPatchPath(path) && req.method==='PATCH') ||
     (path==='/admin/subscriptions/refresh-trials' && req.method==='POST') ||
     (path==='/marketing/leads' && req.method==='GET');
   if(platformOnly){
     return authenticateShopAdmin(req,res,()=>requirePlatformAdmin(req,res,next));
+  }
+  if(path==='/shops' && req.method==='POST'){
+    return authenticateShopAdmin(req,res,async()=>{
+      try{
+        const platform=await pool.query('SELECT 1 FROM platform_admin_members WHERE user_id=$1 AND is_active=TRUE',[req.user.id]);
+        if(platform.rowCount)return next();
+        return requireAnyShopAdmin(req,res,next);
+      }catch(error){return next(error)}
+    });
   }
   const anyShopAdminRoutes=new Set([
     '/admin/dashboard','/admin/shops','/admin/barbers','/admin/staff-performance',
