@@ -19,7 +19,7 @@
 - Production API documentation is disabled unless `API_DOCS_ENABLED=true`; the Render Blueprint explicitly sets it to `false`. Non-production environments retain docs by default.
 - Public `POST /api/customers` returns the same generic `202` response for newly accepted and duplicate email submissions, rather than disclosing whether an address already exists. Validation errors remain explicit.
 - Privileged-account TOTP enforcement is enabled in the Render Blueprint. Before applying that Blueprint, configure a random `TOTP_ENCRYPTION_KEY` of at least 32 bytes in Render and communicate enrollment/recovery steps to all ADMIN/BARBER users. Accounts must enroll before receiving a session.
-- CI and Docker builds run `npm audit --omit=dev` after dependency installation. A committed lockfile and `npm ci` remain a separate reproducibility requirement and must be completed before declaring builds fully deterministic.
+- CI and Docker builds run `npm audit --omit=dev --audit-level=high` after dependency installation; moderate and low findings are reported but do not fail the build, so review them regularly. A committed lockfile and `npm ci` remain a separate reproducibility requirement and must be completed before declaring builds fully deterministic.
 
 ## Required infrastructure before a paid-customer launch
 
