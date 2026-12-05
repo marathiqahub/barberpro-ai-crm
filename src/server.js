@@ -58,7 +58,7 @@ app.use(helmet({ contentSecurityPolicy: { directives: { scriptSrc: ["'self'", 'h
 const bookingTokens = createTokenService(loadAuthConfig());
 const paymentRouter = createPaymentRouter(pool, bookingTokens);
 app.use('/api/payments', (req, res, next) => req.path === '/webhook' ? paymentRouter(req, res, next) : next()); // raw webhook only before express.json
-app.use(express.json({ limit: '6mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+app.use(express.json({ limit: '8mb', verify: (req, res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
 
 const { authenticate: authenticateShopAdmin } = createAuthMiddleware(pool, bookingTokens);
 const requireShopAdmin = createShopAdminMiddleware(pool);
