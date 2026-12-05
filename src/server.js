@@ -7,6 +7,7 @@ const { createAuthRouter } = require('./routes/authRoutes');
 const { createBookingRouter } = require('./routes/bookingRoutes');
 const { createDashboardRouter } = require('./routes/dashboardRoutes');
 const { createPaymentRouter } = require('./routes/paymentRoutes');
+const { createGiftCardRouter } = require('./routes/giftCardRoutes');
 const { createOperatorRouter } = require('./routes/operatorRoutes');
 const { createAiRouter } = require('./routes/aiRoutes');
 const { createReceptionistRouter } = require('./routes/receptionistRoutes');
@@ -193,6 +194,7 @@ app.use('/api', createWhatsAppAutomationRouter(pool, bookingTokens));
 app.use('/api', createRetentionRouter(pool, bookingTokens));
 app.use('/api', createAdvancedRouter(pool, bookingTokens));
 app.use('/api/payments', paymentRouter);
+app.use('/api/gift-cards', createGiftCardRouter(pool, bookingTokens));
 app.use('/api/marketing', createMarketingRouter(pool, bookingTokens));
 
 app.post(

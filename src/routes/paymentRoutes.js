@@ -175,6 +175,21 @@ function createPaymentRouter(pool, tokenService) {
              provider_payload=provider_payload || $3::jsonb, updated_at=NOW() WHERE provider_order_id=$4`,
             [status, entity.id || null, JSON.stringify({ webhookEvent: event.event }), entity.order_id]);
             if(status==='CAPTURED'){
+              const giftOrder=await client.query('SELECT * FROM shop_gift_card_orders WHERE provider_order_id=$1 FOR UPDATE',[entity.order_id]);
+              if(giftOrder.rowCount&&giftOrder.rows[0].status!=='PAID'&&Number(entity.amount)===Number(giftOrder.rows[0].amount_minor)&&entity.currency===giftOrder.rows[0].currency){
+                const order=giftOrder.rows[0];
+                const secret=process.env.GIFT_CARD_CODE_SECRET||process.env.RAZORPAY_KEY_SECRET||'';
+                const giftCode='KIMAYA-'+crypto.createHmac('sha256',secret).update('kimaya-gift-card:'+order.id).digest('hex').toUpperCase().match(/.{1,6}/g).slice(0,6).join('-');
+                const codeHash=crypto.createHash('sha256').update(giftCode).digest('hex');
+                const card=await client.query(`INSERT INTO shop_gift_cards(shop_id,order_id,purchaser_id,recipient_name,recipient_email,recipient_phone,code_hash,code_hint,currency,initial_amount_minor,balance_minor)
+                  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) ON CONFLICT(order_id) DO NOTHING RETURNING id`,
+                  [order.shop_id,order.id,order.purchaser_id,order.recipient_name,order.recipient_email,order.recipient_phone,codeHash,giftCode.slice(-4),order.currency,order.amount_minor]);
+                if(card.rowCount){
+                  await client.query(`INSERT INTO shop_gift_card_transactions(gift_card_id,shop_id,transaction_type,amount_minor,balance_after_minor,reference,performed_by)
+                    VALUES($1,$2,'ISSUE',$3,$3,$4,$5)`,[card.rows[0].id,order.shop_id,order.amount_minor,'gift-order-'+order.id,order.purchaser_id]);
+                  await client.query("UPDATE shop_gift_card_orders SET status='PAID',provider_payment_id=$2,gift_card_id=$3,paid_at=COALESCE(paid_at,NOW()) WHERE id=$1",[order.id,entity.id,card.rows[0].id]);
+                }
+              }
               const capturedPayment=await client.query(
                 `SELECT id,appointment_id,customer_id,amount_paise,payment_purpose
                  FROM payments WHERE provider_order_id=$1 FOR UPDATE`,
