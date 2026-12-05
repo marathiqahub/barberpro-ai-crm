@@ -21,16 +21,17 @@ function applyTheme(branding,shopName){
  const b=branding||{},base=validColor(b.backgroundColor)?b.backgroundColor:'#101613',secondary=validColor(b.backgroundSecondary)?b.backgroundSecondary:'#233B2D',accent=validColor(b.accentColor)?b.accentColor:'#C4E3A5';
  document.documentElement.style.setProperty('--bp-brand-accent',accent);
  document.documentElement.style.setProperty('--bp-brand-primary',accent);
- const wash=Math.max(0,Math.min(95,Number(b.wash??15)))/100;
+ const wash=Math.max(0,Math.min(95,Number(b.wash??0)))/100;
  const washRgb=currentAudience()==='customer'?'248,245,247':'247,244,238';
  const overlay='linear-gradient(rgba('+washRgb+','+wash+'),rgba('+washRgb+','+wash+'))';
+ const imageMode=b.backgroundType==='IMAGE'&&typeof b.backgroundImageUrl==='string'&&b.backgroundImageUrl.length>0;
  let background;
  if(b.backgroundType==='GRADIENT')background=overlay+',linear-gradient(135deg,'+base+','+secondary+')';
- else if(b.backgroundType==='IMAGE'&&b.backgroundImageUrl)background=overlay+',url("'+b.backgroundImageUrl+'") center/cover fixed';
+ else if(imageMode)background=overlay+',url("'+b.backgroundImageUrl.replace(/["\\\\]/g,'')+'") center/cover fixed';
  else background=overlay+',linear-gradient('+base+','+base+')';
  document.body.style.setProperty('background',background,'important');
  document.querySelectorAll('.customer-shell').forEach(node=>node.style.setProperty('background',background,'important'));
- document.querySelectorAll('.customer-welcome').forEach(node=>node.style.setProperty('background','linear-gradient(115deg,'+base+','+secondary+')','important'));
+ document.querySelectorAll('.customer-welcome').forEach(node=>node.style.setProperty('background',imageMode?background:'linear-gradient(115deg,'+base+','+secondary+')','important'));
  setLogo(b.logoUrl,shopName||'Shop');
 }
 let lastShop='',busy=false;
