@@ -8,6 +8,7 @@ function createGiftCardRouter(pool,tokenService,options={}){
  const {authenticate,requireRole}=createAuthMiddleware(pool,tokenService);
  const customer=[authenticate,requireRole('CUSTOMER')],admin=[authenticate,requireRole('ADMIN')];
  const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
+ const supportedCurrencies=['INR','USD','CAD','AUD'];
  const validId=v=>/^[1-9]\d*$/.test(String(v))&&Number.isSafeInteger(Number(v));
  const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
  const code=orderId=>'KIMAYA-'+crypto.createHmac('sha256',env.GIFT_CARD_CODE_SECRET||env.RAZORPAY_KEY_SECRET||'').update('kimaya-gift-card:'+orderId).digest('hex').toUpperCase().match(/.{1,6}/g).slice(0,6).join('-');
@@ -38,8 +39,8 @@ function createGiftCardRouter(pool,tokenService,options={}){
   if(!validId(req.params.shopId))return res.status(400).json({error:'Invalid shop id.'});
   const r=await pool.query(`SELECT sh.id,sh.name,COALESCE(gs.currency,'INR') currency,COALESCE(gs.min_amount_minor,50000) min_amount_minor,
    COALESCE(gs.max_amount_minor,1000000) max_amount_minor,COALESCE(gs.denominations_minor,ARRAY[50000,100000]::BIGINT[]) denominations_minor
-   FROM shops sh LEFT JOIN shop_gift_card_settings gs ON gs.shop_id=sh.id AND gs.enabled=TRUE
-   WHERE sh.id=$1 AND sh.is_active=TRUE AND (gs.shop_id IS NOT NULL OR NOT EXISTS(SELECT 1 FROM shop_gift_card_settings x WHERE x.shop_id=sh.id))`,[Number(req.params.shopId)]);
+   FROM shops sh JOIN shop_gift_card_settings gs ON gs.shop_id=sh.id AND gs.enabled=TRUE
+   WHERE sh.id=$1 AND sh.is_active=TRUE`,[Number(req.params.shopId)]);
   if(!r.rowCount)return res.status(404).json({error:'Gift cards are not enabled for this shop.'});
   res.json({shop:r.rows[0]});
  }));
@@ -51,7 +52,7 @@ function createGiftCardRouter(pool,tokenService,options={}){
   const message=typeof b.message==='string'?b.message.trim():null;
   if(!validId(shopId)||!Number.isSafeInteger(amount)||!recipientName||recipientName.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)||recipientEmail.length>254||(recipientPhone&&recipientPhone.length>30)||(message&&message.length>500))return res.status(400).json({error:'Provide a valid shop, amount and recipient details.'});
   const setting=await pool.query(`SELECT sh.id,COALESCE(gs.currency,'INR') currency,COALESCE(gs.min_amount_minor,50000) min_amount_minor,COALESCE(gs.max_amount_minor,1000000) max_amount_minor,COALESCE(gs.enabled,TRUE) enabled
-   FROM shops sh LEFT JOIN shop_gift_card_settings gs ON gs.shop_id=sh.id WHERE sh.id=$1 AND sh.is_active=TRUE`,[shopId]);
+   FROM shops sh JOIN shop_gift_card_settings gs ON gs.shop_id=sh.id AND gs.enabled=TRUE WHERE sh.id=$1 AND sh.is_active=TRUE`,[shopId]);
   if(!setting.rowCount||!setting.rows[0].enabled)return res.status(404).json({error:'Gift cards are not available for this shop.'});
   const s=setting.rows[0];if(amount<Number(s.min_amount_minor)||amount>Number(s.max_amount_minor))return res.status(400).json({error:'Gift-card amount is outside this shop’s allowed range.'});
   const order=await razorpay('/orders','POST',{amount,currency:s.currency,receipt:'gift_'+crypto.randomBytes(8).toString('hex'),notes:{type:'KIMAYA_GIFT_CARD',shopId:String(shopId),purchaserId:String(req.user.id)}});
@@ -94,7 +95,7 @@ function createGiftCardRouter(pool,tokenService,options={}){
   const shopId=Number(req.params.shopId),b=req.body||{};
   if(!validId(shopId)||!await shopAdmin(req,shopId))return res.status(403).json({error:'Shop administrator access is required.'});
   const currency=String(b.currency||'').toUpperCase(),min=Number(b.minAmountMinor),max=Number(b.maxAmountMinor),enabled=b.enabled;
-  if(!/^[A-Z]{3}$/.test(currency)||!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<100||max<min||max>100000000||typeof enabled!=='boolean'||!Array.isArray(b.denominationsMinor)||b.denominationsMinor.length>20||b.denominationsMinor.some(v=>!Number.isSafeInteger(v)||v<min||v>max))return res.status(400).json({error:'Invalid gift-card settings.'});
+  if(!supportedCurrencies.includes(currency)||!Number.isSafeInteger(min)||!Number.isSafeInteger(max)||min<100||max<min||max>100000000||typeof enabled!=='boolean'||!Array.isArray(b.denominationsMinor)||b.denominationsMinor.length>20||b.denominationsMinor.some(v=>!Number.isSafeInteger(v)||v<min||v>max))return res.status(400).json({error:'Invalid gift-card settings.'});
   const r=await pool.query(`INSERT INTO shop_gift_card_settings(shop_id,currency,min_amount_minor,max_amount_minor,denominations_minor,enabled,updated_by,updated_at)
    VALUES($1,$2,$3,$4,$5,$6,$7,NOW()) ON CONFLICT(shop_id) DO UPDATE SET currency=EXCLUDED.currency,min_amount_minor=EXCLUDED.min_amount_minor,max_amount_minor=EXCLUDED.max_amount_minor,denominations_minor=EXCLUDED.denominations_minor,enabled=EXCLUDED.enabled,updated_by=EXCLUDED.updated_by,updated_at=NOW()
    RETURNING currency,min_amount_minor,max_amount_minor,denominations_minor,enabled`,[shopId,currency,min,max,b.denominationsMinor,enabled,req.user.id]);
