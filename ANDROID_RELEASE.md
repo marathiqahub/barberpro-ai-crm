@@ -1,20 +1,36 @@
-# BarberPro Android build and Play Store release
+# BarberPro Android app and Google Play release
 
-The native Android project is in `android/`. It wraps the responsive BarberPro workspace in a native Android WebView and keeps authentication/session storage on the device. It requires Android Studio/SDK 35, JDK 17 and Gradle 8.9.
+The app in `android/` is a Trusted Web Activity: it opens `https://<your host>/app` full screen using the browser on the phone. Web deployments update the app without a new store release. Package name: `ai.barberpro.app` (it cannot be changed after the first upload).
 
-## Configure the production URL
+## 1. Choose the production hostname
+Use an HTTPS domain you control that serves the workspace. In GitHub: Settings → Secrets and variables → Actions → Variables → `BARBERPRO_HOST` (for example `app.yourdomain.in`, no `https://`). Without it, CI builds a debug APK pointing at a placeholder that will not load.
 
-Before building a release, replace the placeholder `BARBERPRO_BASE_URL` in `android/app/build.gradle` with the verified HTTPS production domain. Do not ship the placeholder URL.
+## 2. Create the upload key (once, on your own computer)
 
-## Build
+    keytool -genkeypair -v -keystore upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+    base64 -w0 upload.jks      # macOS: base64 -i upload.jks
 
-```sh
-gradle -p android assembleDebug
-gradle -p android bundleRelease
-```
+Add Actions **secrets** `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Keep a private backup. Never commit the keystore.
 
-A release bundle must be signed using a private upload key. Keep the keystore and passwords outside GitHub and inject them through protected CI secrets. The debug APK is not suitable for Play Store distribution.
+## 3. Build
+Actions → Android build → Run workflow (on `main`). Download `barberpro-android-release` and upload the `.aab` to Play Console.
 
-## Google Play submission
+## 4. Link the site and the app
+In Play Console → App integrity, copy the **app signing key** SHA-256 fingerprint. Set `ANDROID_CERT_SHA256` on the web service (add the upload key fingerprint too, comma separated, for locally installed builds). Check `https://<host>/.well-known/assetlinks.json`. Until it verifies, the app shows a browser address bar.
 
-A Play Console developer account, verified app identity, signed Android App Bundle, privacy policy URL, Data safety declarations, content rating, screenshots, store listing, target SDK compliance and release approval are required. This repository does not have access to the user's Play Console and cannot publish or approve a release. The Android CI build only verifies that the project assembles.
+## 5. Store listing
+Graphics are in `android/play-listing/` (replace with your own branding if wanted). Add at least two phone screenshots from the real app.
+
+- Short description: Book appointments, follow the queue and manage your barber shop.
+- Full description: BarberPro brings customers, barbers and shop owners into one workspace: appointment booking, queue, deposits, reminders and shop management.
+
+## 6. Resolve before submitting
+- **Privacy policy:** publish one at a public URL. None is included.
+- **Account deletion:** Play requires apps with sign-up to offer deletion from inside the app and from a web link. Confirm the existing data-rights request covers every account.
+- **Subscriptions:** Play's payments policy generally requires Play Billing for digital subscriptions sold in an app. Haircuts and deposits are real-world services, but shop-owner SaaS plans paid through Razorpay need a policy review (or must not be sold inside the app).
+- **Data safety form and content rating:** declare what the app and its providers collect.
+- **Reviewer access:** provide a test login that works without a one-time code.
+- **Testing:** new personal developer accounts must run a closed test (12 testers for 14 days) before production access.
+- Test sign-in, booking, UPI and card payment, logo upload and the back button on a real phone.
+
+Policies change; confirm each item in Play Console.

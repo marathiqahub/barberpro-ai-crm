@@ -28,6 +28,7 @@ const { createBrandingRouter } = require('./routes/brandingRoutes');
 const { createPlatformAdminRouter } = require('./routes/platformAdminRoutes');
 const { createAuthMiddleware } = require('./auth/middleware');
 const { createShopAdminMiddleware } = require('./auth/shop-admin');
+const { buildAssetLinks } = require('./android/assetlinks');
 const { createPlatformAdminMiddleware } = require('./auth/platform-admin');
 const { matchStaffResourcePath, isSubscriptionPlanPatchPath } = require('./auth/path-guards');
 const { loadAuthConfig } = require('./auth/config');
@@ -255,6 +256,8 @@ const workspacePage = (req, res) => res.sendFile(require('node:path').join(publi
 
 // Keep the legacy /app path working, while sending marketing-site visitors to the
 // dedicated application hostname once the owner has configured the custom domain.
+app.get('/.well-known/assetlinks.json', (req, res) => res.json(buildAssetLinks()));
+
 app.get(['/platform', '/platform-admin'], (req, res) => {
   if (isMarketingHost(req) && appBaseUrl) return res.redirect(302, appBaseUrl + req.path);
   res.set('Cache-Control', 'no-store');

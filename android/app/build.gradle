@@ -1,14 +1,55 @@
 plugins { id 'com.android.application' }
+
+// The production hostname, e.g. -PbarberproHost=app.yourdomain.in or BARBERPRO_HOST=...
+def host = (project.findProperty('barberproHost') ?: System.getenv('BARBERPRO_HOST') ?: '').trim()
+def placeholderHost = 'barberpro.invalid'
+def appHost = host ?: placeholderHost
+def keystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+
+if (!(appHost ==~ /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/)) {
+    throw new GradleException('barberproHost must be a bare hostname, without https:// or a path.')
+}
+
 android {
     namespace 'ai.barberpro.app'
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
         applicationId 'ai.barberpro.app'
         minSdk 24
-        targetSdk 35
-        versionCode 1
+        targetSdk 36
+        versionCode((System.getenv('ANDROID_VERSION_CODE') ?: '1') as Integer)
         versionName '1.0.0'
-        buildConfigField 'String', 'BARBERPRO_BASE_URL', '"https://YOUR-BARBERPRO-DOMAIN"'
+        manifestPlaceholders = [hostName: appHost]
+        resValue 'string', 'launch_url', "https://${appHost}/app"
+        resValue 'string', 'asset_statements',
+            "[{\\\"relation\\\":[\\\"delegate_permission/common.handle_all_urls\\\"],\\\"target\\\":{\\\"namespace\\\":\\\"web\\\",\\\"site\\\":\\\"https://${appHost}\\\"}}]"
     }
-    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (keystorePath) {
+            upload {
+                storeFile file(keystorePath)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystorePath) signingConfig signingConfigs.upload
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2'
+}
+
+// Never produce a store bundle that is unsigned or points at the placeholder host.
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        if (appHost == placeholderHost) throw new GradleException('Set barberproHost to the production hostname.')
+        if (!keystorePath) throw new GradleException('Set the ANDROID_KEYSTORE_* variables to sign the release.')
+    }
 }

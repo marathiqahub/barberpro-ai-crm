@@ -55,6 +55,8 @@ services:
         sync: false
       - key: APP_BASE_URL
         sync: false
+      - key: ANDROID_CERT_SHA256
+        sync: false
       - key: MESSAGE_UNSUBSCRIBE_SECRET
         sync: false
       - key: TWILIO_ACCOUNT_SID
