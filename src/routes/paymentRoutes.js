@@ -176,7 +176,7 @@ function createPaymentRouter(pool, tokenService) {
             [status, entity.id || null, JSON.stringify({ webhookEvent: event.event }), entity.order_id]);
             if(status==='CAPTURED'){
               const giftOrder=await client.query('SELECT * FROM shop_gift_card_orders WHERE provider_order_id=$1 FOR UPDATE',[entity.order_id]);
-              if(giftOrder.rowCount&&giftOrder.rows[0].status!=='PAID'){
+              if(giftOrder.rowCount&&giftOrder.rows[0].status!=='PAID'&&Number(entity.amount)===Number(giftOrder.rows[0].amount_minor)&&entity.currency===giftOrder.rows[0].currency){
                 const order=giftOrder.rows[0];
                 const secret=process.env.GIFT_CARD_CODE_SECRET||process.env.RAZORPAY_KEY_SECRET||'';
                 const giftCode='KIMAYA-'+crypto.createHmac('sha256',secret).update('kimaya-gift-card:'+order.id).digest('hex').toUpperCase().match(/.{1,6}/g).slice(0,6).join('-');
