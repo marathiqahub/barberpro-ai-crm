@@ -24,7 +24,12 @@ const integrationTest = test('PostgreSQL-backed API integration: auth lifecycle 
     const migrations = fs.readdirSync(migrationsDir)
       .filter((file) => /^\d+_.*\.sql$/.test(file))
       .sort();
-    for (const migration of migrations) {
+    // CI runs db:migrate first, and not every migration can safely be replayed.
+    const tracked = await pool.query("SELECT to_regclass('schema_migrations') IS NOT NULL AS exists");
+    const applied = new Set(tracked.rows[0].exists
+      ? (await pool.query('SELECT migration_name FROM schema_migrations')).rows.map((row) => row.migration_name)
+      : []);
+    for (const migration of migrations.filter((file) => !applied.has(file))) {
       const sql = fs.readFileSync(path.join(migrationsDir, migration), 'utf8');
       await pool.query(sql);
     }
