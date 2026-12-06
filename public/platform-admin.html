@@ -13,9 +13,12 @@
     .platform-head h1{font-size:clamp(32px,5vw,48px);margin:5px 0;letter-spacing:-2px}
     .platform-head p{color:#9eada2;margin:0}
     .platform-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:20px 0}
-    .platform-kpi{padding:18px;border:1px solid #ffffff18;border-radius:14px;background:#19231d}
-    .platform-kpi span{display:block;color:#9eada2;font-size:12px}
-    .platform-kpi strong{display:block;font-size:28px;margin-top:8px}
+    /* High-contrast KPI cards: keep metrics readable without dark/black tiles. */
+    .platform-kpi{display:flex;flex-direction:column;justify-content:space-between;min-height:108px;padding:18px;border:1px solid #d5e7da;border-radius:14px;background:#f0f7f2;box-shadow:0 4px 14px #173d2810}
+    .platform-kpi span{display:block;color:#526b5b;font-size:13px;font-weight:600;line-height:1.35}
+    .platform-kpi strong{display:block;color:#167344;font-size:34px;font-weight:800;line-height:1.15;letter-spacing:-.5px;margin-top:12px;font-variant-numeric:tabular-nums}
+    .platform-kpi:focus-within{outline:2px solid #167344;outline-offset:2px}
+    @media(max-width:520px){.platform-kpi{min-height:94px;padding:15px}.platform-kpi strong{font-size:30px}}
     .platform-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}
     .platform-table{overflow:auto}
     .platform-table table{min-width:760px}
