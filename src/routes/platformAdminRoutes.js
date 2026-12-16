@@ -127,7 +127,9 @@ function createPlatformAdminRouter(pool, tokenService) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const body = await work(req, client);
+      // Pass the response through so transaction callbacks can return
+      // validation/not-found responses without throwing ReferenceError.
+      const body = await work(req, client, res);
       if (res.headersSent) { await client.query('ROLLBACK'); return; }
       await client.query('COMMIT');
       return res.json(body);
